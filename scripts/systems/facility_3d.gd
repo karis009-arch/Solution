@@ -1,0 +1,666 @@
+class_name Facility3D
+extends Node3D
+## Builds the full 3D environment: the Security Office (with animated blast doors,
+## UV hallway spotlights, desk fan, and clickable 3D buttons) and all 6 3D CCTV rooms.
+
+var left_door_mesh: MeshInstance3D
+var right_door_mesh: MeshInstance3D
+var vent_hatch_mesh: MeshInstance3D
+var left_light: SpotLight3D
+var right_light: SpotLight3D
+var office_lamp: SpotLight3D
+var office_fill: OmniLight3D
+var blackout_light: OmniLight3D
+var emergency_light: OmniLight3D
+var threat_alert_active: bool = false
+var _emergency_time: float = 0.0
+var _lamp_stutter: int = 0
+
+var _left_door_btn_mesh: MeshInstance3D
+var _left_light_btn_mesh: MeshInstance3D
+var _right_door_btn_mesh: MeshInstance3D
+var _right_light_btn_mesh: MeshInstance3D
+var _vent_btn_mesh: MeshInstance3D
+
+var _fan_blades: Node3D
+var _exhaust_fan: Node3D
+var _office_flicker_timer: float = 0.0
+var _cam_mounts: Dictionary = {}  # room_id -> Transform3D
+var _entity_spots: Dictionary = {} # room_id -> Transform3D
+var _room_lights: Dictionary = {}  # room_id -> OmniLight3D
+
+var left_door_closed: bool = false
+var right_door_closed: bool = false
+var vent_sealed: bool = false
+var left_light_on: bool = false
+var right_light_on: bool = false
+var power_out: bool = false
+
+var _left_door_anim: float = 0.0
+var _right_door_anim: float = 0.0
+var _vent_anim: float = 0.0
+var _hollow_room: String = ""
+
+var _mat_steel: StandardMaterial3D
+var _mat_wall: StandardMaterial3D
+var _mat_floor: StandardMaterial3D
+var _mat_hazard: StandardMaterial3D
+var _mat_glass: StandardMaterial3D
+var _mat_copper: StandardMaterial3D
+
+
+func _ready() -> void:
+	_init_materials()
+	_build_world_environment()
+	_build_office()
+	_build_cameras_and_rooms()
+
+	EventBus.door_toggled.connect(_on_door_toggled)
+	EventBus.vent_toggled.connect(_on_vent_toggled)
+	EventBus.light_toggled.connect(_on_light_toggled)
+	EventBus.power_depleted.connect(_on_power_depleted)
+
+
+func _process(delta: float) -> void:
+	_left_door_anim = move_toward(_left_door_anim, 1.0 if left_door_closed else 0.0, delta * 8.5)
+	_right_door_anim = move_toward(_right_door_anim, 1.0 if right_door_closed else 0.0, delta * 8.5)
+	_vent_anim = move_toward(_vent_anim, 1.0 if vent_sealed else 0.0, delta * 9.0)
+
+	# Weighted hydraulic slam easing (fast drop, firm stop)
+	if left_door_mesh:
+		var l_eased := 1.0 - pow(1.0 - _left_door_anim, 2.4)
+		left_door_mesh.position.y = lerpf(3.75, 1.35, l_eased)
+	if right_door_mesh:
+		var r_eased := 1.0 - pow(1.0 - _right_door_anim, 2.4)
+		right_door_mesh.position.y = lerpf(3.75, 1.35, r_eased)
+	if vent_hatch_mesh:
+		var v_eased := 1.0 - pow(1.0 - _vent_anim, 2.2)
+		vent_hatch_mesh.position.z = lerpf(-2.85, -1.55, v_eased)
+
+	if left_light:
+		var flicker := 1.0 if randf() > 0.07 else 0.55
+		left_light.light_energy = (7.5 * flicker) if (left_light_on and not power_out) else 0.0
+	if right_light:
+		var flicker_r := 1.0 if randf() > 0.07 else 0.55
+		right_light.light_energy = (7.5 * flicker_r) if (right_light_on and not power_out) else 0.0
+
+	if _fan_blades and not power_out:
+		_fan_blades.rotate_z(delta * 9.0)
+	if _exhaust_fan and not power_out:
+		_exhaust_fan.rotate_z(delta * 1.8)
+	if office_lamp and not power_out:
+		_office_flicker_timer -= delta
+		if _office_flicker_timer <= 0.0:
+			if _lamp_stutter > 0:
+				_lamp_stutter -= 1
+				_office_flicker_timer = 0.045
+				office_lamp.light_energy = 1.1 if (_lamp_stutter % 2 == 0) else 4.35
+			elif randf() < (0.28 if threat_alert_active else 0.12):
+				_lamp_stutter = randi_range(2, 5)
+				_office_flicker_timer = 0.05
+				office_lamp.light_energy = 1.4
+			else:
+				_office_flicker_timer = randf_range(0.18, 0.55)
+				office_lamp.light_energy = 4.25
+	if emergency_light:
+		_emergency_time += delta
+		if power_out:
+			emergency_light.light_energy = 1.4 + sin(_emergency_time * 7.5) * 1.1
+		elif threat_alert_active:
+			emergency_light.light_energy = maxf(0.0, sin(_emergency_time * 6.5)) * 2.6
+		else:
+			emergency_light.light_energy = 0.25 + sin(_emergency_time * 1.8) * 0.12
+
+
+func get_camera_transform(cam_id: String) -> Transform3D:
+	return _cam_mounts.get(cam_id, Transform3D.IDENTITY)
+
+
+func get_entity_transform(room_id: String, slot_index: int = 0) -> Transform3D:
+	var base: Transform3D = _entity_spots.get(room_id, Transform3D.IDENTITY)
+	if slot_index > 0:
+		base.origin += base.basis.x * (0.9 * float(slot_index))
+	return base
+
+
+func set_hollow_room(room_id: String) -> void:
+	_hollow_room = room_id
+	for r_id: String in _room_lights.keys():
+		var l: OmniLight3D = _room_lights[r_id]
+		# ENTITY-002 dims the room light where it hides to camouflage in darkness!
+		l.light_energy = 0.28 if (r_id == _hollow_room) else 3.2
+
+
+func _on_door_toggled(side: String, closed: bool) -> void:
+	if side == "left":
+		left_door_closed = closed
+		_update_btn_color(_left_door_btn_mesh, Color(0.9, 0.15, 0.15) if closed else Color(0.15, 0.85, 0.35))
+	else:
+		right_door_closed = closed
+		_update_btn_color(_right_door_btn_mesh, Color(0.9, 0.15, 0.15) if closed else Color(0.15, 0.85, 0.35))
+
+
+func _on_vent_toggled(closed: bool) -> void:
+	vent_sealed = closed
+	_update_btn_color(_vent_btn_mesh, Color(0.9, 0.15, 0.15) if closed else Color(0.25, 0.72, 0.88))
+
+
+func _on_light_toggled(side: String, is_on: bool) -> void:
+	if side == "left":
+		left_light_on = is_on
+		_update_btn_color(_left_light_btn_mesh, Color(0.95, 0.85, 0.25) if is_on else Color(0.25, 0.28, 0.32))
+	else:
+		right_light_on = is_on
+		_update_btn_color(_right_light_btn_mesh, Color(0.95, 0.85, 0.25) if is_on else Color(0.25, 0.28, 0.32))
+
+
+func _on_power_depleted() -> void:
+	power_out = true
+	left_door_closed = false
+	right_door_closed = false
+	vent_sealed = false
+	left_light_on = false
+	right_light_on = false
+	if office_lamp:
+		office_lamp.light_energy = 0.0
+	if office_fill:
+		office_fill.light_energy = 0.0
+	if blackout_light:
+		blackout_light.light_energy = 0.85
+
+
+func _update_btn_color(mi: MeshInstance3D, col: Color) -> void:
+	if mi and mi.material_override is StandardMaterial3D:
+		var mat := mi.material_override as StandardMaterial3D
+		mat.albedo_color = col
+		mat.emission = col
+
+
+func _init_materials() -> void:
+	var steel_maps := _gen_panel_maps(Color(0.19, 0.22, 0.26), Color(0.09, 0.11, 0.13), 256)
+	var wall_maps := _gen_grunge_maps(Color(0.11, 0.13, 0.16), 256)
+	var floor_maps := _gen_wet_grate_maps(256)
+	var hazard_tex := _gen_hazard_texture(128)
+
+	_mat_steel = _mat(Color.WHITE, 0.82, 0.34, steel_maps["albedo"], Vector3(2, 2, 1), steel_maps["normal"], steel_maps["rough"], 1.1)
+	_mat_wall = _mat(Color.WHITE, 0.28, 0.78, wall_maps["albedo"], Vector3(3, 2, 1), wall_maps["normal"], wall_maps["rough"], 1.25)
+	_mat_floor = _mat(Color.WHITE, 0.62, 1.0, floor_maps["albedo"], Vector3(6, 6, 1), floor_maps["normal"], floor_maps["rough"], 1.35)
+	_mat_hazard = _mat(Color.WHITE, 0.25, 0.55, hazard_tex, Vector3(4, 1, 1))
+	_mat_copper = _mat(Color(0.62, 0.34, 0.16), 0.88, 0.28)
+
+	_mat_glass = StandardMaterial3D.new()
+	_mat_glass.albedo_color = Color(0.28, 0.75, 0.82, 0.45)
+	_mat_glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_mat_glass.roughness = 0.15
+	_mat_glass.metallic = 0.2
+
+
+func _build_world_environment() -> void:
+	var env_node := WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.01, 0.014, 0.02)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.045, 0.07, 0.09)
+	env.ambient_light_energy = 0.26
+
+	# Cinematic Forward+ HDR Post-Processing (gracefully skipped on WebGL2/Compatibility)
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 1.08
+	env.glow_enabled = true
+	env.glow_intensity = 0.65
+	env.glow_bloom = 0.18
+	env.glow_hdr_threshold = 1.05
+
+	var is_forward_plus := RenderingServer.get_current_rendering_method() == "forward_plus"
+	if is_forward_plus:
+		env.ssao_enabled = true
+		env.ssao_radius = 0.85
+		env.ssao_intensity = 2.2
+		# Volumetric Fog for 3D flashlight & spotlight shafts
+		env.volumetric_fog_enabled = true
+		env.volumetric_fog_density = 0.042
+		env.volumetric_fog_albedo = Color(0.22, 0.34, 0.38)
+		env.volumetric_fog_emission_energy = 0.0
+	else:
+		# Subtle standard fog fallback for WebGL2 / Compatibility browsers
+		env.fog_enabled = true
+		env.fog_light_color = Color(0.025, 0.042, 0.052)
+		env.fog_density = 0.038
+
+	env_node.environment = env
+	add_child(env_node)
+
+
+func _build_office() -> void:
+	var office := Node3D.new()
+	office.name = "SecurityOffice3D"
+	add_child(office)
+
+	# Floor, ceiling (with Overhead Vent opening at x=-0.7..0.7, z=-2.2..-0.9), back & front walls
+	_box_mesh(office, Vector3(7.6, 0.2, 6.2), Vector3(0, -0.1, -0.8), _mat_floor)
+	_box_mesh(office, Vector3(7.6, 0.2, 1.8), Vector3(0, 3.2, -3.0), _mat_wall)
+	_box_mesh(office, Vector3(7.6, 0.2, 3.1), Vector3(0, 3.2, 0.65), _mat_wall)
+	_box_mesh(office, Vector3(3.1, 0.2, 1.3), Vector3(-2.25, 3.2, -1.55), _mat_wall)
+	_box_mesh(office, Vector3(3.1, 0.2, 1.3), Vector3(2.25, 3.2, -1.55), _mat_wall)
+	# Hollow Ceiling Vent Shaft (4 walls + top cap + eerie inner vent light) & sliding steel seal hatch
+	_box_mesh(office, Vector3(1.5, 0.16, 0.12), Vector3(0, 3.15, -2.2), _mat_hazard)
+	_box_mesh(office, Vector3(1.5, 0.16, 0.12), Vector3(0, 3.15, -0.9), _mat_hazard)
+	_box_mesh(office, Vector3(1.5, 1.3, 0.12), Vector3(0, 3.85, -2.25), _mat_wall)
+	_box_mesh(office, Vector3(1.5, 1.3, 0.12), Vector3(0, 3.85, -0.85), _mat_wall)
+	_box_mesh(office, Vector3(0.12, 1.3, 1.4), Vector3(-0.75, 3.85, -1.55), _mat_wall)
+	_box_mesh(office, Vector3(0.12, 1.3, 1.4), Vector3(0.75, 3.85, -1.55), _mat_wall)
+	_box_mesh(office, Vector3(1.6, 0.14, 1.5), Vector3(0, 4.5, -1.55), _mat_wall)
+	var vent_light := OmniLight3D.new()
+	vent_light.position = Vector3(0.0, 3.95, -1.55)
+	vent_light.light_color = Color(0.85, 0.35, 0.25)
+	vent_light.light_energy = 1.4
+	vent_light.omni_range = 3.2
+	office.add_child(vent_light)
+	vent_hatch_mesh = _box_mesh(office, Vector3(1.36, 0.10, 1.26), Vector3(0, 3.08, -2.85), _mat_steel)
+
+	_box_mesh(office, Vector3(7.6, 3.2, 0.25), Vector3(0, 1.6, -3.7), _mat_wall)
+	_box_mesh(office, Vector3(7.6, 3.2, 0.25), Vector3(0, 1.6, 2.2), _mat_wall)
+
+	# Side walls with doorway cutouts (Doorway opening at z = -2.2 .. -0.4)
+	for sx in [-3.7, 3.7]:
+		_box_mesh(office, Vector3(0.25, 3.2, 1.6), Vector3(sx, 1.6, -3.0), _mat_wall)
+		_box_mesh(office, Vector3(0.25, 3.2, 2.8), Vector3(sx, 1.6, 0.9), _mat_wall)
+		_box_mesh(office, Vector3(0.25, 0.7, 1.8), Vector3(sx, 2.85, -1.3), _mat_wall)
+		# Doorway steel frame + hazard trim
+		_box_mesh(office, Vector3(0.32, 2.55, 0.14), Vector3(sx, 1.28, -2.15), _mat_steel)
+		_box_mesh(office, Vector3(0.32, 2.55, 0.14), Vector3(sx, 1.28, -0.45), _mat_steel)
+		_box_mesh(office, Vector3(0.32, 0.16, 1.84), Vector3(sx, 2.55, -1.3), _mat_hazard)
+
+	# Left & Right Hallway Extensions (z = -1.3, extending out along -X and +X)
+	for side_dir: float in [-1.0, 1.0]:
+		var hall_x: float = side_dir * 6.5
+		_box_mesh(office, Vector3(5.6, 0.2, 2.4), Vector3(hall_x, -0.1, -1.3), _mat_floor)
+		_box_mesh(office, Vector3(5.6, 0.2, 2.4), Vector3(hall_x, 2.9, -1.3), _mat_wall)
+		_box_mesh(office, Vector3(5.6, 3.0, 0.2), Vector3(hall_x, 1.4, -2.4), _mat_wall)
+		_box_mesh(office, Vector3(5.6, 3.0, 0.2), Vector3(hall_x, 1.4, -0.2), _mat_wall)
+		_box_mesh(office, Vector3(0.2, 3.0, 2.4), Vector3(side_dir * 9.3, 1.4, -1.3), _mat_wall)
+
+	# Animated Blast Doors
+	left_door_mesh = _box_mesh(office, Vector3(0.16, 2.6, 1.66), Vector3(-3.7, 3.75, -1.3), _mat_steel)
+	right_door_mesh = _box_mesh(office, Vector3(0.16, 2.6, 1.66), Vector3(3.7, 3.75, -1.3), _mat_steel)
+
+	# Security Desk & Twin Monitors
+	_box_mesh(office, Vector3(3.2, 0.12, 1.1), Vector3(0, 0.85, -2.35), _mat_steel)
+	_box_mesh(office, Vector3(0.15, 0.85, 0.9), Vector3(-1.4, 0.42, -2.35), _mat_wall)
+	_box_mesh(office, Vector3(0.15, 0.85, 0.9), Vector3(1.4, 0.42, -2.35), _mat_wall)
+
+	var scr_mat := _emissive_mat(Color(0.18, 0.72, 0.70), 1.4)
+	_box_mesh(office, Vector3(0.82, 0.56, 0.35), Vector3(-0.65, 1.22, -2.45), _mat_wall)
+	_box_mesh(office, Vector3(0.72, 0.44, 0.04), Vector3(-0.65, 1.22, -2.26), scr_mat)
+	_box_mesh(office, Vector3(0.82, 0.56, 0.35), Vector3(0.65, 1.22, -2.45), _mat_wall)
+	_box_mesh(office, Vector3(0.72, 0.44, 0.04), Vector3(0.65, 1.22, -2.26), scr_mat)
+
+	# Spinning 3D Desk Fan
+	_box_mesh(office, Vector3(0.22, 0.06, 0.22), Vector3(1.22, 0.94, -2.15), _mat_steel)
+	_box_mesh(office, Vector3(0.06, 0.24, 0.06), Vector3(1.22, 1.08, -2.15), _mat_steel)
+	_fan_blades = Node3D.new()
+	_fan_blades.position = Vector3(1.22, 1.22, -2.10)
+	office.add_child(_fan_blades)
+	_box_mesh(_fan_blades, Vector3(0.32, 0.05, 0.02), Vector3.ZERO, _mat_steel)
+	_box_mesh(_fan_blades, Vector3(0.05, 0.32, 0.02), Vector3.ZERO, _mat_steel)
+
+	# Desk Keyboard, Mug, & Hanging Ceiling Cables for lived-in 3D realism
+	_box_mesh(office, Vector3(0.75, 0.03, 0.24), Vector3(0.0, 0.92, -2.02), _mat_wall)
+	_cyl_mesh(office, 0.065, 0.14, Vector3(-1.18, 0.98, -2.08), _mat(Color(0.55, 0.14, 0.16), 0.15, 0.35))
+	var cable_mat := _mat(Color(0.04, 0.045, 0.055), 0.2, 0.8)
+	for cx in [-2.6, -2.2, 2.3, 2.7]:
+		var c := _cyl_mesh(office, 0.022, 1.15, Vector3(cx, 2.68, -2.75), cable_mat)
+		c.rotation.z = cx * 0.04
+	# Overhead fluorescent light tubes flanking left & right (keeps Ceiling Vent Shaft completely clear!)
+	_box_mesh(office, Vector3(1.3, 0.08, 0.20), Vector3(-2.1, 3.06, -1.55), _emissive_mat(Color(0.72, 0.94, 0.96), 2.0))
+	_box_mesh(office, Vector3(1.3, 0.08, 0.20), Vector3(2.1, 3.06, -1.55), _emissive_mat(Color(0.72, 0.94, 0.96), 2.0))
+
+	# Clickable 3D Door & Light Panels
+	_left_door_btn_mesh = _create_3d_button(office, "btn_left_door", Vector3(-3.50, 1.50, -0.25), Color(0.15, 0.85, 0.35))
+	_left_light_btn_mesh = _create_3d_button(office, "btn_left_light", Vector3(-3.50, 1.18, -0.25), Color(0.25, 0.28, 0.32))
+	_right_door_btn_mesh = _create_3d_button(office, "btn_right_door", Vector3(3.50, 1.50, -0.25), Color(0.15, 0.85, 0.35))
+	_right_light_btn_mesh = _create_3d_button(office, "btn_right_light", Vector3(3.50, 1.18, -0.25), Color(0.25, 0.28, 0.32))
+	_vent_btn_mesh = _create_3d_button(office, "btn_vent_seal", Vector3(0.0, 0.96, -1.85), Color(0.25, 0.72, 0.88))
+
+	# Overhead industrial ceiling pipes for SSAO depth
+	for py in [2.95, 2.78]:
+		var pipe := _cyl_mesh(office, 0.055, 7.2, Vector3(0.0, py, -3.45), _mat_steel)
+		pipe.rotation.z = PI * 0.5
+
+	# Office & Hallway Lights (Focused Volumetric Spotlight + Soft Ambient Fill)
+	office_lamp = SpotLight3D.new()
+	office_lamp.position = Vector3(0, 2.95, -1.65)
+	office_lamp.light_color = Color(0.75, 0.94, 0.98)
+	office_lamp.light_energy = 4.2
+	office_lamp.spot_range = 7.2
+	office_lamp.spot_angle = 58.0
+	office_lamp.light_volumetric_fog_energy = 1.6
+	office_lamp.shadow_enabled = true
+	office.add_child(office_lamp)
+	office_lamp.look_at(Vector3(0, 0.8, -2.2), Vector3.UP)
+
+	office_fill = OmniLight3D.new()
+	office_fill.position = Vector3(0, 2.1, -0.5)
+	office_fill.light_color = Color(0.28, 0.55, 0.62)
+	office_fill.light_energy = 0.55
+	office_fill.omni_range = 6.5
+	office.add_child(office_fill)
+
+	# Overhead crimson emergency beacon (pulses gently normally, flashes urgently on threat/blackout!)
+	emergency_light = OmniLight3D.new()
+	emergency_light.position = Vector3(0.0, 2.95, -0.35)
+	emergency_light.light_color = Color(1.0, 0.14, 0.14)
+	emergency_light.light_energy = 0.25
+	emergency_light.omni_range = 8.5
+	emergency_light.light_volumetric_fog_energy = 1.8
+	office.add_child(emergency_light)
+
+	blackout_light = OmniLight3D.new()
+	blackout_light.position = Vector3(0, 2.6, -1.2)
+	blackout_light.light_color = Color(0.95, 0.15, 0.15)
+	blackout_light.light_energy = 0.0
+	blackout_light.omni_range = 6.0
+	office.add_child(blackout_light)
+
+	left_light = SpotLight3D.new()
+	left_light.position = Vector3(-3.0, 1.85, -1.3)
+	left_light.light_color = Color(0.78, 0.94, 1.0)
+	left_light.spot_range = 9.5
+	left_light.spot_angle = 40.0
+	left_light.light_volumetric_fog_energy = 2.8
+	left_light.light_energy = 0.0
+	left_light.shadow_enabled = true
+	office.add_child(left_light)
+	left_light.look_at(Vector3(-6.2, 1.1, -1.3), Vector3.UP)
+
+	right_light = SpotLight3D.new()
+	right_light.position = Vector3(3.0, 1.85, -1.3)
+	right_light.light_color = Color(0.78, 0.94, 1.0)
+	right_light.spot_range = 9.5
+	right_light.spot_angle = 40.0
+	right_light.light_volumetric_fog_energy = 2.8
+	right_light.light_energy = 0.0
+	right_light.shadow_enabled = true
+	office.add_child(right_light)
+	right_light.look_at(Vector3(6.2, 1.1, -1.3), Vector3.UP)
+
+	# Doorway & overhead vent entity transforms
+	_entity_spots["LEFT_DOOR"] = _entity_look_xform(Vector3(-4.85, 0.0, -1.3), Vector3(0.0, 0.0, -0.5))
+	_entity_spots["RIGHT_DOOR"] = _entity_look_xform(Vector3(4.85, 0.0, -1.3), Vector3(0.0, 0.0, -0.5))
+	_entity_spots["OVERHEAD_VENT"] = _entity_look_xform(Vector3(0.0, 1.65, -1.55), Vector3(0.0, 1.48, 0.55))
+
+
+func _create_3d_button(parent: Node, btn_name: String, pos: Vector3, initial_col: Color) -> MeshInstance3D:
+	var area := Area3D.new()
+	area.name = btn_name
+	area.position = pos
+	parent.add_child(area)
+
+	var col := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(0.24, 0.24, 0.24)
+	col.shape = shape
+	area.add_child(col)
+
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.14, 0.20, 0.20)
+	mi.mesh = bm
+	mi.material_override = _emissive_mat(initial_col, 1.5)
+	area.add_child(mi)
+	return mi
+
+
+func _build_cameras_and_rooms() -> void:
+	# 1. CAM_01: Cryo Containment (0, 0, -24)
+	_build_room_shell("CAM_01", Vector3(0, 0, -24), Vector3(8, 3.8, 8), Color(0.25, 0.88, 0.95), Vector3(-3.3, 3.2, 3.3))
+	var cryo_root := get_node("Room_CAM_01")
+	for i in 3:
+		var px := -1.8 + i * 1.8
+		_box_mesh(cryo_root, Vector3(0.95, 2.3, 0.95), Vector3(px, 1.15, -2.4), _mat_glass)
+		_box_mesh(cryo_root, Vector3(1.1, 0.28, 1.1), Vector3(px, 2.4, -2.4), _mat_steel)
+		_box_mesh(cryo_root, Vector3(1.1, 0.28, 1.1), Vector3(px, 0.14, -2.4), _mat_steel)
+	_entity_spots["CAM_01"] = _entity_look_xform(Vector3(0.0, 0.0, -24.4), Vector3(-3.3, 0.0, -20.7))
+
+	# 2. CAM_02: Bio-Lab Corridor (-18, 0, -24)
+	_build_room_shell("CAM_02", Vector3(-18, 0, -24), Vector3(5.5, 3.6, 9.5), Color(0.25, 0.95, 0.55), Vector3(-1.9, 3.0, 3.9))
+	var bio_root := get_node("Room_CAM_02")
+	var bio_mat := _emissive_mat(Color(0.2, 0.85, 0.45), 0.7)
+	for i in 3:
+		_cyl_mesh(bio_root, 0.48, 2.2, Vector3(-1.6, 1.2, -3.0 + i * 2.2), bio_mat)
+		_box_mesh(bio_root, Vector3(1.1, 0.25, 1.1), Vector3(-1.6, 2.4, -3.0 + i * 2.2), _mat_steel)
+	_entity_spots["CAM_02"] = _entity_look_xform(Vector3(-17.8, 0.0, -24.5), Vector3(-19.9, 0.0, -20.1))
+
+	# 3. CAM_03: Server Core (18, 0, -24)
+	_build_room_shell("CAM_03", Vector3(18, 0, -24), Vector3(8.5, 3.8, 8.5), Color(0.35, 0.75, 1.0), Vector3(3.5, 3.2, 3.5))
+	var srv_root := get_node("Room_CAM_03")
+	var led_mat := _emissive_mat(Color(0.25, 0.75, 1.0), 2.5)
+	for rx in [-2.4, 2.4]:
+		for rz in [-2.2, 0.0, 2.2]:
+			_box_mesh(srv_root, Vector3(1.0, 2.5, 1.3), Vector3(rx, 1.25, rz), _mat_steel)
+			_box_mesh(srv_root, Vector3(0.05, 0.08, 0.4), Vector3(rx + (-0.52 if rx > 0 else 0.52), 1.8, rz), led_mat)
+	_entity_spots["CAM_03"] = _entity_look_xform(Vector3(18.0, 0.0, -24.2), Vector3(21.5, 0.0, -20.5))
+
+	# 4. CAM_04: West Airlock Hall (-18, 0, -42)
+	_build_room_shell("CAM_04", Vector3(-18, 0, -42), Vector3(4.6, 3.4, 9.5), Color(0.95, 0.62, 0.25), Vector3(-1.6, 2.8, 3.8))
+	var west_root := get_node("Room_CAM_04")
+	_box_mesh(west_root, Vector3(2.4, 2.6, 0.3), Vector3(0, 1.3, -4.3), _mat_steel)
+	_box_mesh(west_root, Vector3(2.6, 0.22, 0.35), Vector3(0, 2.6, -4.3), _mat_hazard)
+	_entity_spots["CAM_04"] = _entity_look_xform(Vector3(-18.0, 0.0, -42.5), Vector3(-19.6, 0.0, -38.2))
+
+	# 5. CAM_05: East Ventilation (18, 0, -42)
+	_build_room_shell("CAM_05", Vector3(18, 0, -42), Vector3(4.6, 3.4, 9.5), Color(0.95, 0.45, 0.40), Vector3(1.6, 2.8, 3.8))
+	var east_root := get_node("Room_CAM_05")
+	_exhaust_fan = Node3D.new()
+	_exhaust_fan.position = Vector3(0, 1.8, -4.2)
+	east_root.add_child(_exhaust_fan)
+	for b in 3:
+		var blade := _box_mesh(_exhaust_fan, Vector3(2.3, 0.24, 0.08), Vector3.ZERO, _mat_steel)
+		blade.rotation.z = float(b) * PI / 3.0
+	_entity_spots["CAM_05"] = _entity_look_xform(Vector3(18.0, 0.0, -42.5), Vector3(19.6, 0.0, -38.2))
+
+	# 6. CAM_06: Power Substation (0, 0, -42)
+	_build_room_shell("CAM_06", Vector3(0, 0, -42), Vector3(8.5, 4.0, 8.5), Color(1.0, 0.82, 0.22), Vector3(-3.4, 3.3, 3.4))
+	var sub_root := get_node("Room_CAM_06")
+	for sx in [-2.0, 2.0]:
+		_box_mesh(sub_root, Vector3(1.4, 1.9, 1.4), Vector3(sx, 0.95, -1.6), _mat_steel)
+		_cyl_mesh(sub_root, 0.42, 1.4, Vector3(sx, 2.5, -1.6), _mat_copper)
+	_entity_spots["CAM_06"] = _entity_look_xform(Vector3(0.0, 0.0, -42.2), Vector3(-3.4, 0.0, -38.6))
+
+
+func _build_room_shell(room_id: String, center: Vector3, sz: Vector3, light_col: Color, cam_local: Vector3) -> void:
+	var root := Node3D.new()
+	root.name = "Room_%s" % room_id
+	root.position = center
+	add_child(root)
+
+	_box_mesh(root, Vector3(sz.x, 0.2, sz.z), Vector3(0, -0.1, 0), _mat_floor)
+	_box_mesh(root, Vector3(sz.x, 0.2, sz.z), Vector3(0, sz.y + 0.1, 0), _mat_wall)
+	_box_mesh(root, Vector3(sz.x, sz.y, 0.2), Vector3(0, sz.y * 0.5, -sz.z * 0.5), _mat_wall)
+	_box_mesh(root, Vector3(sz.x, sz.y, 0.2), Vector3(0, sz.y * 0.5, sz.z * 0.5), _mat_wall)
+	_box_mesh(root, Vector3(0.2, sz.y, sz.z), Vector3(-sz.x * 0.5, sz.y * 0.5, 0), _mat_wall)
+	_box_mesh(root, Vector3(0.2, sz.y, sz.z), Vector3(sz.x * 0.5, sz.y * 0.5, 0), _mat_wall)
+
+	var light := OmniLight3D.new()
+	light.position = Vector3(0, sz.y - 0.5, 0)
+	light.light_color = light_col
+	light.light_energy = 3.2
+	light.omni_range = 10.5
+	light.shadow_enabled = true
+	root.add_child(light)
+	_room_lights[room_id] = light
+
+	_cam_mounts[room_id] = _look_xform(center + cam_local, center + Vector3(0, 1.1, -0.5))
+
+
+func _look_xform(from_pos: Vector3, target_pos: Vector3) -> Transform3D:
+	return Transform3D(Basis.looking_at(target_pos - from_pos, Vector3.UP), from_pos)
+
+
+func _entity_look_xform(from_pos: Vector3, target_pos: Vector3) -> Transform3D:
+	# Entities face +Z, so orient -Z away from target_pos.
+	return Transform3D(Basis.looking_at(from_pos - target_pos, Vector3.UP), from_pos)
+
+
+func _box_mesh(parent: Node, sz: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = sz
+	mi.mesh = bm
+	mi.position = pos
+	mi.material_override = mat
+	parent.add_child(mi)
+	return mi
+
+
+func _cyl_mesh(parent: Node, r: float, h: float, pos: Vector3, mat: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = r
+	cm.bottom_radius = r
+	cm.height = h
+	mi.mesh = cm
+	mi.position = pos
+	mi.material_override = mat
+	parent.add_child(mi)
+	return mi
+
+
+func _mat(
+	col: Color,
+	metal: float,
+	rough: float,
+	tex: Texture2D = null,
+	uv_scale: Vector3 = Vector3.ONE,
+	normal_tex: Texture2D = null,
+	rough_tex: Texture2D = null,
+	normal_scale: float = 1.0
+) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.metallic = metal
+	m.roughness = rough
+	if tex:
+		m.albedo_texture = tex
+		m.uv1_scale = uv_scale
+	if normal_tex:
+		m.normal_enabled = true
+		m.normal_texture = normal_tex
+		m.normal_scale = normal_scale
+	if rough_tex:
+		m.roughness_texture = rough_tex
+	return m
+
+
+func _height_to_normal(heights: PackedFloat32Array, sz: int, strength: float) -> ImageTexture:
+	var n_img := Image.create(sz, sz, false, Image.FORMAT_RGB8)
+	for y in sz:
+		var ym := (y - 1 + sz) % sz
+		var yp := (y + 1) % sz
+		for x in sz:
+			var xm := (x - 1 + sz) % sz
+			var xp := (x + 1) % sz
+			var dx := (heights[y * sz + xp] - heights[y * sz + xm]) * strength
+			var dy := (heights[yp * sz + x] - heights[ym * sz + x]) * strength
+			var n := Vector3(-dx, -dy, 1.0).normalized()
+			n_img.set_pixel(x, y, Color(n.x * 0.5 + 0.5, n.y * 0.5 + 0.5, n.z * 0.5 + 0.5))
+	n_img.generate_mipmaps()
+	return ImageTexture.create_from_image(n_img)
+
+
+func _gen_panel_maps(c_light: Color, c_seam: Color, sz: int) -> Dictionary:
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGB8)
+	var r_img := Image.create(sz, sz, false, Image.FORMAT_L8)
+	var h := PackedFloat32Array()
+	h.resize(sz * sz)
+	for y in sz:
+		for x in sz:
+			var seam := (x < 5 or y < 5 or x > sz - 6 or y > sz - 6)
+			var rivet := ((x == 14 or x == sz - 15) and (y % 48 < 4))
+			var grit := randf_range(-0.025, 0.025)
+			var c := (c_seam if seam else c_light) + Color(grit, grit, grit)
+			img.set_pixel(x, y, c.clamp())
+			var hv := 0.1 if seam else (0.95 if rivet else 0.65 + grit)
+			h[y * sz + x] = hv
+			var rv := 0.72 if seam else clampf(0.36 + grit * 2.0, 0.2, 0.8)
+			r_img.set_pixel(x, y, Color(rv, rv, rv))
+	img.generate_mipmaps()
+	r_img.generate_mipmaps()
+	return {
+		"albedo": ImageTexture.create_from_image(img),
+		"normal": _height_to_normal(h, sz, 2.2),
+		"rough": ImageTexture.create_from_image(r_img),
+	}
+
+
+func _gen_grunge_maps(base: Color, sz: int) -> Dictionary:
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGB8)
+	var r_img := Image.create(sz, sz, false, Image.FORMAT_L8)
+	var h := PackedFloat32Array()
+	h.resize(sz * sz)
+	for y in sz:
+		for x in sz:
+			var streak := sin(float(x) * 0.08) * 0.02 + sin(float(y) * 0.14) * 0.015
+			var n := randf_range(-0.03, 0.03) + streak
+			img.set_pixel(x, y, (base + Color(n, n, n)).clamp())
+			h[y * sz + x] = 0.5 + n * 4.0
+			var rv := clampf(0.78 - streak * 4.0, 0.45, 0.95)
+			r_img.set_pixel(x, y, Color(rv, rv, rv))
+	img.generate_mipmaps()
+	r_img.generate_mipmaps()
+	return {
+		"albedo": ImageTexture.create_from_image(img),
+		"normal": _height_to_normal(h, sz, 1.8),
+		"rough": ImageTexture.create_from_image(r_img),
+	}
+
+
+func _gen_wet_grate_maps(sz: int) -> Dictionary:
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGB8)
+	var r_img := Image.create(sz, sz, false, Image.FORMAT_L8)
+	var h := PackedFloat32Array()
+	h.resize(sz * sz)
+	for y in sz:
+		for x in sz:
+			var gx := x % 32
+			var gy := y % 32
+			var bar := (gx < 5 or gy < 5)
+			# Procedural water puddle patches on floor grates
+			var puddle_wave := sin(float(x) * 0.045) * cos(float(y) * 0.045) + 0.35 * sin(float(x + y) * 0.07)
+			var is_wet := puddle_wave > 0.42
+			var base := Color(0.14, 0.16, 0.19) if bar else Color(0.03, 0.038, 0.048)
+			if is_wet:
+				base = base * 0.65 + Color(0.01, 0.02, 0.025)
+			var n := randf_range(-0.015, 0.015)
+			img.set_pixel(x, y, (base + Color(n, n, n)).clamp())
+			h[y * sz + x] = 0.85 if bar else (0.25 if is_wet else 0.15)
+			var rv := 0.08 if is_wet else (0.42 if bar else 0.72)
+			r_img.set_pixel(x, y, Color(rv, rv, rv))
+	img.generate_mipmaps()
+	r_img.generate_mipmaps()
+	return {
+		"albedo": ImageTexture.create_from_image(img),
+		"normal": _height_to_normal(h, sz, 2.8),
+		"rough": ImageTexture.create_from_image(r_img),
+	}
+
+
+func _gen_hazard_texture(sz: int) -> ImageTexture:
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGB8)
+	for y in sz:
+		for x in sz:
+			var stripe := ((x + y) / 24) % 2 == 0
+			var c := Color(0.78, 0.56, 0.10) if stripe else Color(0.07, 0.07, 0.08)
+			img.set_pixel(x, y, c)
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+func _emissive_mat(col: Color, energy: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.emission_enabled = true
+	m.emission = col
+	m.emission_energy_multiplier = energy
+	return m

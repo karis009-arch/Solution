@@ -1,0 +1,16 @@
+# Godot 4+ cache & local editor data
+.godot/
+*.translation
+
+# Blender backup files
+*.blend1
+*.blend2
+
+# Exported builds (published via GitHub Releases / gh-pages)
+builds/
+
+# OS / Editor junk
+.DS_Store
+Thumbs.db
+*.tmp
+*.log

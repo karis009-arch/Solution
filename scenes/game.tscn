@@ -1,0 +1,55 @@
+[gd_scene load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://scripts/systems/game_controller.gd" id="1_ctrl"]
+[ext_resource type="Script" path="res://scripts/systems/facility_map.gd" id="2_map"]
+[ext_resource type="Script" path="res://scripts/systems/power_system.gd" id="3_pwr"]
+[ext_resource type="Script" path="res://scripts/systems/facility_3d.gd" id="4_f3d"]
+[ext_resource type="Script" path="res://scripts/ui/office_camera_3d.gd" id="5_cam3d"]
+[ext_resource type="Script" path="res://scripts/ui/security_monitor.gd" id="6_mon"]
+[ext_resource type="Shader" path="res://shaders/cctv_crt.gdshader" id="7_crt"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_crt"]
+shader = ExtResource("7_crt")
+shader_parameter/scanline_intensity = 0.18
+shader_parameter/noise_intensity = 0.035
+shader_parameter/glitch_strength = 0.0
+shader_parameter/vignette_strength = 0.44
+shader_parameter/chromatic_aberration = 0.0014
+shader_parameter/curvature = 0.028
+shader_parameter/tint_color = Color(0.9, 0.98, 0.95, 1)
+
+[node name="GameScene" type="Node"]
+script = ExtResource("1_ctrl")
+
+[node name="FacilityMap" type="Node" parent="."]
+script = ExtResource("2_map")
+
+[node name="PowerSystem" type="Node" parent="."]
+script = ExtResource("3_pwr")
+
+[node name="Facility3D" type="Node3D" parent="."]
+script = ExtResource("4_f3d")
+
+[node name="OfficeCamera3D" type="Camera3D" parent="."]
+current = true
+script = ExtResource("5_cam3d")
+
+[node name="UILayer" type="CanvasLayer" parent="."]
+
+[node name="SecurityMonitor" type="Control" parent="UILayer"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("6_mon")
+
+[node name="CRTOverlay" type="ColorRect" parent="UILayer"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+material = SubResource("ShaderMaterial_crt")
