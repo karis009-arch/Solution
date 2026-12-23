@@ -211,19 +211,26 @@ func _on_noise_changed(level: float) -> void:
 func _on_audio_lure(cam_id: String) -> void:
 	if not is_active or data == null:
 		return
-	# Audio Lure calmly distracts THE DISTORTED to the speaker's camera room without raising
-	# office noise or triggering CHASE — giving the player genuine tactical breathing room.
+	# Audio Lure calmly distracts THE DISTORTED to an adjacent camera room without raising
+	# office noise — now with a chance to follow or ignore (higher AI = slightly harder to trick).
 	if data.detects_sound and state != State.BREACHED:
 		var facility := get_parent().get_node_or_null("FacilityMap") as FacilityMap
 		if facility and facility.are_adjacent(current_room, cam_id) and cam_id != "LEFT_DOOR":
-			var prev := current_room
-			_prev_room = prev
-			current_room = cam_id
-			_route_index = maxi(0, data.route_rooms.find(cam_id))
-			state = State.PATROL
-			_chase_timer = 0.0
-			_move_timer = data.move_interval * 1.8
-			EventBus.specimen_moved.emit(data.specimen_id, prev, current_room, false)
+			var follow_chance := clampf(0.78 - float(ai_level) * 0.012, 0.52, 0.76)
+			if state == State.CHASE:
+				follow_chance *= 0.75
+			if randf() <= follow_chance:
+				var prev := current_room
+				_prev_room = prev
+				current_room = cam_id
+				_route_index = maxi(0, data.route_rooms.find(cam_id))
+				state = State.PATROL
+				_chase_timer = 0.0
+				_move_timer = data.move_interval * 1.8
+				EventBus.specimen_moved.emit(data.specimen_id, prev, current_room, false)
+				EventBus.audio_lure_resolved.emit(cam_id, true)
+			else:
+				EventBus.audio_lure_resolved.emit(cam_id, false)
 
 
 func _on_cctv_flash(cam_id: String) -> void:

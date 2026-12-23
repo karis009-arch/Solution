@@ -326,7 +326,7 @@ func _refresh_cam_button_styles() -> void:
 func _on_lure_pressed() -> void:
 	if lure_cooldown > 0.0:
 		return
-	lure_cooldown = 4.0
+	lure_cooldown = 3.0
 	EventBus.audio_lure_triggered.emit(selected_cam)
 
 

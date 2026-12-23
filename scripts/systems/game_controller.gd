@@ -103,6 +103,13 @@ func _ready() -> void:
 			_vent_gate_closed = closed
 			_add_noise(0.18)
 	)
+	EventBus.audio_lure_resolved.connect(func(cam_id: String, followed: bool) -> void:
+		if followed:
+			_show_comms("[AUDIO LURE // %s]: ENTITY-001 followed the lure!" % cam_id.replace("_", " "), 3.2, UITheme.COL_CYAN)
+		else:
+			_show_comms("[AUDIO LURE // %s]: ENTITY-001 ignored the sound!" % cam_id.replace("_", " "), 3.2, UITheme.COL_AMBER)
+			AudioManager.play_sfx("distorted_listen", -7.0, 0.10)
+	)
 	EventBus.door_toggled.connect(func(side: String, closed: bool) -> void:
 		_add_noise(0.22)
 		_refresh_quick_button(side, closed)
