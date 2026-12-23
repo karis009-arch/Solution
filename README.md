@@ -1,6 +1,13 @@
 # Solution — SECTOR-07 3D Survival Horror
 
+[![Play Online](https://img.shields.io/badge/Play%20Online-GitHub%20Pages-00c8a0?style=for-the-badge)](https://karis009-arch.github.io/Solution/)
+[![Download Windows](https://img.shields.io/badge/Download-Windows%20.exe-1f6feb?style=for-the-badge)](https://github.com/karis009-arch/Solution/releases/tag/v1.0.0)
+
 **Solution** is a full 3D FNAF-style sci-fi survival horror portfolio game built in **Godot 4.8 (GDScript)** with custom-sculpted, rigged, and Cycles PBR-baked 3D entities from **Blender 5.3**.
+
+> **Play directly in your browser:** https://karis009-arch.github.io/Solution/ *(click inside the game canvas once to enable Web Audio)*
+>
+> **Desktop download (`Forward+`):** [Solution.exe on Releases v1.0.0](https://github.com/karis009-arch/Solution/releases/tag/v1.0.0)
 
 > Survive five escalating night shifts (`12:00 AM → 06:00 AM`) inside Sub-Level 07 by managing backup power, noise levels, blast doors, UV surveillance flashes, and an overhead ventilation hatch.
 
