@@ -506,36 +506,133 @@ func _build_cameras_and_rooms() -> void:
 	# 7. CAM_07: Deep Containment Vault (0, 0, -64) — Farthest Spawn Room (fits all 3 entities!)
 	_build_room_shell("CAM_07", Vector3(0, 0, -64), Vector3(10.5, 4.4, 9.0), Color(0.55, 0.76, 1.0), Vector3(0.0, 3.4, 3.9))
 	var vault_root := get_node("Room_CAM_07")
-	for px in [-3.4, 3.4]:
-		_box_mesh(vault_root, Vector3(1.0, 4.4, 1.0), Vector3(px, 2.2, -3.2), _mat_steel)
-		_box_mesh(vault_root, Vector3(1.15, 0.22, 1.15), Vector3(px, 0.11, -3.2), _mat_hazard)
-	_box_mesh(vault_root, Vector3(5.6, 0.28, 0.5), Vector3(0.0, 3.7, -4.1), _mat_hazard)
+	var v_cyan := _emissive_mat(Color(0.24, 0.86, 1.0), 1.6)
+	var v_warn := _emissive_mat(Color(1.0, 0.24, 0.18), 2.0)
+	# Heavy structural pillars, overhead gantry beam & blast vault header
+	for px in [-3.6, 3.6]:
+		_box_mesh(vault_root, Vector3(0.95, 4.4, 0.95), Vector3(px, 2.2, -3.1), _mat_steel)
+		_box_mesh(vault_root, Vector3(1.12, 0.24, 1.12), Vector3(px, 0.12, -3.1), _mat_hazard)
+		_box_mesh(vault_root, Vector3(0.18, 0.65, 0.12), Vector3(px, 3.2, -2.58), v_warn)
+		# Heavy side wall conduit pipes
+		_cyl_mesh(vault_root, 0.14, 7.8, Vector3(px * 1.38, 2.9, 0.0), _mat_copper).rotation.x = PI * 0.5
+		_cyl_mesh(vault_root, 0.10, 7.8, Vector3(px * 1.38, 2.5, 0.0), _mat_steel).rotation.x = PI * 0.5
+	_box_mesh(vault_root, Vector3(8.4, 0.36, 0.75), Vector3(0.0, 3.85, -3.1), _mat_steel)
+	_box_mesh(vault_root, Vector3(6.2, 0.26, 0.45), Vector3(0.0, 3.62, -4.15), _mat_hazard)
+	# Recessed circular blast vault door behind the pods
+	_box_mesh(vault_root, Vector3(4.8, 3.3, 0.26), Vector3(0.0, 1.65, -4.28), _mat_steel)
+	var v_wheel := _cyl_mesh(vault_root, 0.72, 0.18, Vector3(0.0, 1.65, -4.08), _mat_copper)
+	v_wheel.rotation.x = PI * 0.5
+	# 3 Breached Containment Stasis Pods (entity spawn origins!)
+	for pod_x in [-1.85, 0.0, 1.85]:
+		_cyl_mesh(vault_root, 0.62, 0.24, Vector3(pod_x, 0.12, -3.05), _mat_steel)
+		_cyl_mesh(vault_root, 0.58, 0.08, Vector3(pod_x, 0.26, -3.05), v_cyan)
+		_cyl_mesh(vault_root, 0.50, 2.15, Vector3(pod_x, 1.35, -3.05), _mat_glass)
+		_cyl_mesh(vault_root, 0.62, 0.26, Vector3(pod_x, 2.52, -3.05), _mat_steel)
+		_cyl_mesh(vault_root, 0.16, 1.05, Vector3(pod_x, 3.16, -3.05), _mat_copper)
+	# Side containment crates & warning consoles (clear of center spawn row)
+	_box_mesh(vault_root, Vector3(1.15, 0.85, 0.95), Vector3(-4.35, 0.42, 0.6), _mat_steel)
+	_box_mesh(vault_root, Vector3(0.85, 0.62, 0.75), Vector3(-4.35, 1.16, 0.45), _mat_hazard)
+	_box_mesh(vault_root, Vector3(1.05, 1.25, 0.72), Vector3(4.35, 0.62, -0.4), _mat_steel)
+	_box_mesh(vault_root, Vector3(0.06, 0.42, 0.54), Vector3(3.80, 1.02, -0.4), v_cyan)
+	_box_mesh(vault_root, Vector3(5.8, 0.08, 0.14), Vector3(0.0, 4.26, -1.2), _emissive_mat(Color(0.68, 0.90, 1.0), 1.8))
 	_entity_spots["CAM_07"] = _entity_look_xform(Vector3(-0.9, 0.0, -64.8), Vector3(0.0, 0.0, -60.1))
 
 	# 8. CAM_08: West Quarantine Wing (-20, 0, -64)
 	_build_room_shell("CAM_08", Vector3(-20, 0, -64), Vector3(7.5, 3.8, 8.5), Color(0.30, 0.92, 0.78), Vector3(-2.9, 3.1, 3.4))
 	var q_root := get_node("Room_CAM_08")
-	var q_glass := _emissive_mat(Color(0.20, 0.78, 0.68), 0.6)
+	var q_glass := _emissive_mat(Color(0.20, 0.78, 0.68), 0.75)
+	var q_alert := _emissive_mat(Color(0.95, 0.25, 0.22), 1.8)
+	# Framed glass isolation booths + decontamination tables + status headers
 	for i in 2:
-		_box_mesh(q_root, Vector3(0.18, 2.8, 2.8), Vector3(-1.4 + i * 2.8, 1.4, -1.2), _mat_glass)
-		_box_mesh(q_root, Vector3(0.9, 0.18, 2.0), Vector3(-1.4 + i * 2.8, 0.85, -1.2), q_glass)
+		var bx := -1.55 + i * 3.1
+		_box_mesh(q_root, Vector3(0.14, 2.8, 2.9), Vector3(bx, 1.4, -1.3), _mat_glass)
+		_box_mesh(q_root, Vector3(0.24, 0.18, 3.05), Vector3(bx, 2.82, -1.3), _mat_steel)
+		_box_mesh(q_root, Vector3(0.24, 0.18, 3.05), Vector3(bx, 0.09, -1.3), _mat_hazard)
+		for fz in [-2.75, 0.15]:
+			_box_mesh(q_root, Vector3(0.22, 2.85, 0.18), Vector3(bx, 1.42, fz), _mat_steel)
+		# Medical examination bed/table
+		_box_mesh(q_root, Vector3(0.92, 0.14, 2.05), Vector3(bx, 0.88, -1.3), q_glass)
+		for lx in [-0.36, 0.36]:
+			for lz in [-2.1, -0.5]:
+				_cyl_mesh(q_root, 0.04, 0.82, Vector3(bx + lx, 0.41, lz), _mat_steel)
+		# Quarantine status light bar above each booth
+		_box_mesh(q_root, Vector3(0.75, 0.14, 0.12), Vector3(bx, 3.05, -2.75), q_alert if i == 1 else q_glass)
+	# Bio-hazard waste drums, medical cabinet & wall decon shower pipes
+	for dx in [-2.85, -2.35]:
+		_cyl_mesh(q_root, 0.28, 0.88, Vector3(dx, 0.44, -3.55), _mat_hazard)
+	_box_mesh(q_root, Vector3(1.4, 1.8, 0.55), Vector3(2.45, 0.9, -3.82), _mat_steel)
+	_box_mesh(q_root, Vector3(1.1, 0.08, 0.06), Vector3(2.45, 1.45, -3.52), q_glass)
+	var shower_pipe := _cyl_mesh(q_root, 0.06, 2.9, Vector3(0.0, 1.45, -4.02), _mat_copper)
+	_cyl_mesh(q_root, 0.24, 0.10, Vector3(0.0, 2.88, -3.65), _mat_steel)
+	shower_pipe.rotation.z = 0.0
+	# Floor quarantine zone hazard border + ceiling light strip
+	_box_mesh(q_root, Vector3(7.2, 0.03, 0.22), Vector3(0.0, 0.02, 1.45), _mat_hazard)
+	_box_mesh(q_root, Vector3(3.6, 0.08, 0.16), Vector3(0.0, 3.68, -0.8), _emissive_mat(Color(0.55, 0.96, 0.86), 1.7))
 	_entity_spots["CAM_08"] = _entity_look_xform(Vector3(-20.0, 0.0, -64.5), Vector3(-22.9, 0.0, -60.6))
 
 	# 9. CAM_09: East Reactor Bay (20, 0, -64)
 	_build_room_shell("CAM_09", Vector3(20, 0, -64), Vector3(8.5, 4.2, 8.5), Color(1.0, 0.50, 0.24), Vector3(3.3, 3.3, 3.4))
 	var rx_root := get_node("Room_CAM_09")
-	_cyl_mesh(rx_root, 1.15, 3.8, Vector3(0.0, 1.9, -2.0), _mat_copper)
-	_cyl_mesh(rx_root, 1.38, 0.24, Vector3(0.0, 1.1, -2.0), _emissive_mat(Color(1.0, 0.42, 0.16), 2.2))
-	_cyl_mesh(rx_root, 1.38, 0.24, Vector3(0.0, 2.5, -2.0), _emissive_mat(Color(1.0, 0.42, 0.16), 2.2))
+	var rx_glow := _emissive_mat(Color(1.0, 0.42, 0.14), 2.3)
+	# Central heavy reactor core + collar rings + 4 vertical cooling fins
+	_cyl_mesh(rx_root, 1.55, 0.28, Vector3(0.0, 0.14, -2.0), _mat_hazard)
+	_cyl_mesh(rx_root, 1.15, 3.9, Vector3(0.0, 2.0, -2.0), _mat_copper)
+	for ry in [0.95, 2.05, 3.15]:
+		_cyl_mesh(rx_root, 1.42, 0.22, Vector3(0.0, ry, -2.0), rx_glow)
+	for fin_i in 4:
+		var ang := float(fin_i) * PI * 0.5 + PI * 0.25
+		var fin := _box_mesh(rx_root, Vector3(0.20, 3.6, 0.52), Vector3(cos(ang) * 1.24, 1.95, -2.0 + sin(ang) * 1.24), _mat_steel)
+		fin.rotation.y = -ang + PI * 0.5
+	# Twin side coolant drums + overhead feeder pipes connecting into core
+	for sx in [-3.1, 3.1]:
+		_cyl_mesh(rx_root, 0.68, 2.35, Vector3(sx, 1.18, -2.35), _mat_steel)
+		_cyl_mesh(rx_root, 0.72, 0.18, Vector3(sx, 2.35, -2.35), _mat_hazard)
+		var feed := _cyl_mesh(rx_root, 0.16, 2.75, Vector3(sx * 0.55, 3.45, -2.18), _mat_copper)
+		feed.rotation.z = PI * 0.5
+		_cyl_mesh(rx_root, 0.16, 1.25, Vector3(sx, 2.95, -2.35), _mat_copper)
+	# Reactor diagnostic control console (front-left corner, clear of camera & entity)
+	_box_mesh(rx_root, Vector3(1.65, 0.92, 0.72), Vector3(-2.65, 0.46, 1.55), _mat_steel)
+	var r_scr := _box_mesh(rx_root, Vector3(1.42, 0.48, 0.08), Vector3(-2.65, 1.12, 1.38), rx_glow)
+	r_scr.rotation.x = -0.35
+	# Safety floor bollards & overhead gantry ring strip
+	for bx in [-1.85, 1.85]:
+		_cyl_mesh(rx_root, 0.09, 0.85, Vector3(bx, 0.42, -0.35), _mat_hazard)
+	_box_mesh(rx_root, Vector3(3.75, 0.06, 0.08), Vector3(0.0, 0.78, -0.35), _mat_steel)
+	_box_mesh(rx_root, Vector3(4.6, 0.08, 0.14), Vector3(0.0, 4.06, -0.6), _emissive_mat(Color(1.0, 0.62, 0.30), 1.6))
 	_entity_spots["CAM_09"] = _entity_look_xform(Vector3(20.0, 0.0, -63.0), Vector3(23.3, 0.0, -60.6))
 
 	# 10. CAM_10: Upper Duct Relay (38, 0, -42)
 	_build_room_shell("CAM_10", Vector3(38, 0, -42), Vector3(6.8, 3.8, 8.2), Color(0.96, 0.76, 0.30), Vector3(2.6, 3.0, 3.4))
 	var dr_root := get_node("Room_CAM_10")
+	var dr_amber := _emissive_mat(Color(1.0, 0.74, 0.24), 1.9)
+	var dr_ok := _emissive_mat(Color(0.28, 0.94, 0.56), 2.0)
+	# Heavy overhead ducts + steel flange collar rings + vertical drop chutes
 	for dx in [-1.8, 1.8]:
-		var dpipe := _cyl_mesh(dr_root, 0.36, 7.6, Vector3(dx, 2.8, 0.0), _mat_steel)
+		var dpipe := _cyl_mesh(dr_root, 0.38, 7.8, Vector3(dx, 2.85, 0.0), _mat_steel)
 		dpipe.rotation.x = PI * 0.5
-	_box_mesh(dr_root, Vector3(2.2, 1.4, 0.25), Vector3(0.0, 2.5, -3.9), _mat_hazard)
+		for rz in [-2.6, -0.8, 1.0, 2.6]:
+			var collar := _cyl_mesh(dr_root, 0.45, 0.16, Vector3(dx, 2.85, rz), _mat_copper)
+			collar.rotation.x = PI * 0.5
+		_cyl_mesh(dr_root, 0.24, 1.05, Vector3(dx, 3.35, -3.1), _mat_steel)
+	# Large rear exhaust intake grille with horizontal louvre slats
+	_box_mesh(dr_root, Vector3(2.55, 1.65, 0.24), Vector3(0.0, 2.45, -3.92), _mat_steel)
+	_box_mesh(dr_root, Vector3(2.75, 0.18, 0.30), Vector3(0.0, 3.32, -3.86), _mat_hazard)
+	for ly in [1.95, 2.25, 2.55, 2.85]:
+		_box_mesh(dr_root, Vector3(2.25, 0.08, 0.30), Vector3(0.0, ly, -3.84), _mat_wall)
+	_box_mesh(dr_root, Vector3(1.8, 0.10, 0.12), Vector3(0.0, 3.50, -3.82), dr_amber)
+	# Relay electrical cabinet + indicator LEDs + maintenance ladder on left wall
+	_box_mesh(dr_root, Vector3(0.95, 1.95, 0.55), Vector3(-2.68, 0.98, -2.55), _mat_steel)
+	_box_mesh(dr_root, Vector3(0.18, 0.08, 0.06), Vector3(-2.45, 1.55, -2.26), dr_ok)
+	_box_mesh(dr_root, Vector3(0.18, 0.08, 0.06), Vector3(-2.82, 1.55, -2.26), dr_amber)
+	# Stacked industrial supply crates
+	_box_mesh(dr_root, Vector3(1.05, 0.85, 1.05), Vector3(-2.55, 0.42, 0.95), _mat_steel)
+	_box_mesh(dr_root, Vector3(0.75, 0.65, 0.75), Vector3(-2.55, 1.18, 0.95), _mat_hazard)
+	_box_mesh(dr_root, Vector3(0.92, 0.72, 0.92), Vector3(2.55, 0.36, -2.45), _mat_copper)
+	# Steel maintenance ladder climbing up toward right overhead duct
+	for lx in [2.72, 3.16]:
+		_cyl_mesh(dr_root, 0.032, 3.25, Vector3(lx, 1.62, -0.95), _mat_steel)
+	for step_i in 7:
+		_box_mesh(dr_root, Vector3(0.46, 0.04, 0.05), Vector3(2.94, 0.42 + float(step_i) * 0.40, -0.95), _mat_steel)
 	_entity_spots["CAM_10"] = _entity_look_xform(Vector3(38.0, 0.0, -42.5), Vector3(40.6, 0.0, -38.6))
 
 	# 11. VENT_02: Outer Vent Duct (-38, 0, -24) — connects CAM_10 / CAM_05 -> Gate V2-V1 -> VENT_01
@@ -547,12 +644,31 @@ func _build_cameras_and_rooms() -> void:
 func _build_vent_duct(room_id: String, center: Vector3, light_col: Color, is_outer: bool) -> void:
 	_build_room_shell(room_id, center, Vector3(3.2, 2.4, 8.6), light_col, Vector3(0.0, 1.35, 3.85))
 	var root := get_node("Room_%s" % room_id)
-	# Industrial duct ribs & hazard strip framing the inter-vent bulkhead gate
+	var v_strip := _emissive_mat(Color(1.0, 0.42, 0.16) if not is_outer else Color(0.96, 0.68, 0.24), 1.6)
+	# Industrial duct ribs, side conduit pipes, & dim maintenance marker strips
 	for rz in [-3.0, -1.0, 1.0, 3.0]:
 		_box_mesh(root, Vector3(3.15, 0.14, 0.18), Vector3(0.0, 2.30, rz), _mat_steel)
 		_box_mesh(root, Vector3(0.14, 2.35, 0.18), Vector3(-1.50, 1.2, rz), _mat_steel)
 		_box_mesh(root, Vector3(0.14, 2.35, 0.18), Vector3(1.50, 1.2, rz), _mat_steel)
+		# Floor bolted steel seam ribs
+		_box_mesh(root, Vector3(2.96, 0.04, 0.12), Vector3(0.0, 0.02, rz), _mat_steel)
+	for sx in [-1.42, 1.42]:
+		var side_pipe := _cyl_mesh(root, 0.075, 8.2, Vector3(sx, 0.45, 0.0), _mat_copper)
+		side_pipe.rotation.x = PI * 0.5
+		_box_mesh(root, Vector3(0.06, 0.08, 6.2), Vector3(sx * 0.99, 1.85, 0.0), v_strip)
+	# Overhead grating slats along duct ceiling
+	for gz in [-2.0, 0.0, 2.0]:
+		_box_mesh(root, Vector3(1.85, 0.06, 0.14), Vector3(0.0, 2.36, gz), _mat_steel)
 	_box_mesh(root, Vector3(3.1, 0.22, 0.22), Vector3(0.0, 2.25, -3.55), _mat_hazard)
+	_box_mesh(root, Vector3(3.1, 0.10, 0.18), Vector3(0.0, 0.05, -3.55), _mat_hazard)
+	if is_outer:
+		# Rear intake louver bars behind Gate V2-V1 so VENT_02 looks like the outer duct
+		for by in [0.55, 1.0, 1.45, 1.9]:
+			_box_mesh(root, Vector3(2.85, 0.10, 0.12), Vector3(0.0, by, -4.10), _mat_steel)
+	else:
+		# Hazard ceiling hatch frame in VENT_01 leading straight into player's Overhead Vent
+		_box_mesh(root, Vector3(1.65, 0.12, 1.65), Vector3(0.0, 2.32, 0.85), _mat_hazard)
+		_box_mesh(root, Vector3(1.25, 0.10, 1.25), Vector3(0.0, 2.36, 0.85), _mat_wall)
 
 	# Animated steel damper bulkhead (slides down when Vent Gate V2↔V1 is sealed!)
 	var gate := _box_mesh(root, Vector3(2.96, 2.15, 0.16), Vector3(0.0, 2.85, -3.55), _mat_steel)
