@@ -1,0 +1,114 @@
+name: Auto Deploy Solution
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: "4.8-stable"
+  GODOT_TEMPLATE_DIR: "4.8.stable"
+
+jobs:
+  deploy-web:
+    name: Build & Deploy Web (GitHub Pages)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Godot 4.8 & Web/Windows Templates
+        id: cache-godot
+        uses: actions/cache@v4
+        with:
+          path: |
+            /tmp/godot-bin
+            ~/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATE_DIR }}
+          key: godot-${{ env.GODOT_VERSION }}-web-win-v1
+
+      - name: Install Godot 4.8 & Export Templates
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/godot-bin ~/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATE_DIR }}
+          curl -sSL -f -o /tmp/godot.zip "https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}/Godot_v${{ env.GODOT_VERSION }}_linux.x86_64.zip"
+          unzip -q /tmp/godot.zip -d /tmp/godot-bin
+          chmod +x /tmp/godot-bin/Godot_v${{ env.GODOT_VERSION }}_linux.x86_64
+          rm -f /tmp/godot.zip
+
+          curl -sSL -f -o /tmp/templates.zip "https://github.com/godotengine/godot/releases/download/${{ env.GODOT_VERSION }}/Godot_v${{ env.GODOT_VERSION }}_export_templates.tpz"
+          python3 - <<'PY'
+          import os, zipfile
+          dest = os.path.expanduser("~/.local/share/godot/export_templates/4.8.stable")
+          wanted = {
+              "version.txt",
+              "web_nothreads_debug.zip",
+              "web_nothreads_release.zip",
+              "windows_debug_x86_64.exe",
+              "windows_debug_x86_64_console.exe",
+              "windows_release_x86_64.exe",
+              "windows_release_x86_64_console.exe",
+          }
+          with zipfile.ZipFile("/tmp/templates.zip", "r") as zf:
+              for info in zf.infolist():
+                  base = os.path.basename(info.filename)
+                  if base in wanted:
+                      out_path = os.path.join(dest, base)
+                      with zf.open(info) as src, open(out_path, "wb") as dst:
+                          dst.write(src.read())
+                      print(f"Extracted {base}")
+          PY
+          rm -f /tmp/templates.zip
+
+      - name: Export WebGL2 Build
+        run: |
+          set -euo pipefail
+          GODOT="/tmp/godot-bin/Godot_v${{ env.GODOT_VERSION }}_linux.x86_64"
+          mkdir -p builds/web
+          "$GODOT" --headless --path . --import --quit || true
+          "$GODOT" --headless --path . --export-release "Web" "builds/web/index.html"
+          rm -f builds/web/*.import
+          touch builds/web/.nojekyll
+          ls -lh builds/web/
+
+      - name: Package Solution_Web.zip
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        run: |
+          cd builds/web && zip -r ../Solution_Web.zip .
+
+      - name: Deploy to GitHub Pages (gh-pages)
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./builds/web
+          publish_branch: gh-pages
+          force_orphan: true
+
+      - name: Build Windows Desktop (.exe) on Tag / Manual Run
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          GODOT="/tmp/godot-bin/Godot_v${{ env.GODOT_VERSION }}_linux.x86_64"
+          mkdir -p builds/windows
+          "$GODOT" --headless --path . --export-release "Windows Desktop" "builds/windows/Solution.exe"
+          ls -lh builds/windows/
+
+      - name: Publish GitHub Release on v* Tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            builds/Solution_Web.zip
+            builds/windows/Solution.exe
+          generate_release_notes: true
