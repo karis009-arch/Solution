@@ -1,6 +1,6 @@
 shader_type canvas_item;
 
-uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
+uniform sampler2D screen_tex : hint_screen_texture, filter_linear;
 uniform float scanline_intensity : hint_range(0.0, 1.0) = 0.18;
 uniform float noise_intensity : hint_range(0.0, 1.0) = 0.07;
 uniform float glitch_strength : hint_range(0.0, 1.0) = 0.0;
@@ -30,13 +30,13 @@ void fragment() {
 		float tear = (hash(vec2(line_band, floor(TIME * 20.0))) - 0.5) * 0.07 * glitch_strength;
 		uv.x = clamp(uv.x + tear, 0.0, 1.0);
 
-		// Subtle CRT chromatic aberration
+		// Subtle CRT chromatic aberration (3 fetches instead of 4; no mipmap rebuild on WebGL2!)
 		float ca = chromatic_aberration + glitch_strength * 0.006;
+		vec4 center_px = texture(screen_tex, uv);
 		float r = texture(screen_tex, clamp(uv + vec2(ca, 0.0), 0.0, 1.0)).r;
-		float g = texture(screen_tex, uv).g;
 		float b = texture(screen_tex, clamp(uv - vec2(ca, 0.0), 0.0, 1.0)).b;
-		float a = texture(screen_tex, uv).a;
-		vec3 base_rgb = vec3(r, g, b);
+		float a = center_px.a;
+		vec3 base_rgb = vec3(r, center_px.g, b);
 
 		// Scanlines
 		float scan = sin(uv.y * 460.0 + TIME * 4.0) * 0.5 + 0.5;

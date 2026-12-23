@@ -82,11 +82,12 @@ func _build_3d_showcase() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	# Fullscreen subtle 3D entity diorama viewport in background
+	var is_web := OS.has_feature("web")
 	_preview_vp = SubViewport.new()
-	_preview_vp.size = Vector2i(520, 620)
+	_preview_vp.size = Vector2i(380, 450) if is_web else Vector2i(520, 620)
 	_preview_vp.own_world_3d = true
 	_preview_vp.transparent_bg = true
-	_preview_vp.msaa_3d = Viewport.MSAA_2X
+	_preview_vp.msaa_3d = Viewport.MSAA_DISABLED if is_web else Viewport.MSAA_2X
 	add_child(_preview_vp)
 
 	var stage := Node3D.new()
@@ -99,7 +100,7 @@ func _build_3d_showcase() -> void:
 	env.ambient_light_color = Color(0.05, 0.08, 0.11)
 	env.ambient_light_energy = 0.45
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.glow_enabled = true
+	env.glow_enabled = not is_web
 	env.glow_intensity = 0.65
 	env.glow_bloom = 0.18
 	env.glow_hdr_threshold = 1.1
@@ -453,7 +454,10 @@ func _switch_tab(tab_idx: int) -> void:
 func _select_entity_preview(idx: int) -> void:
 	_preview_entity_idx = clampi(idx, 0, ENTITY_INFO.size() - 1)
 	for i in _preview_actors.size():
-		_preview_actors[i].visible = (i == _preview_entity_idx)
+		var active := (i == _preview_entity_idx)
+		_preview_actors[i].visible = active
+		# Disable hidden actors so WebGL2 only skins & animates the 1 visible showcase model!
+		_preview_actors[i].process_mode = Node.PROCESS_MODE_INHERIT if active else Node.PROCESS_MODE_DISABLED
 	var info: Dictionary = ENTITY_INFO[_preview_entity_idx]
 	_entity_title_lbl.text = info["code"]
 	_entity_desc_lbl.text = (

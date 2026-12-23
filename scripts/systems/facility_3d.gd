@@ -204,10 +204,11 @@ func _build_world_environment() -> void:
 	env.ambient_light_color = Color(0.045, 0.07, 0.09)
 	env.ambient_light_energy = 0.26
 
-	# Cinematic Forward+ HDR Post-Processing (gracefully skipped on WebGL2/Compatibility)
+	# Cinematic Forward+ HDR Post-Processing (gracefully simplified on WebGL2/Compatibility for 60 FPS)
+	var is_web := OS.has_feature("web")
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 1.08
-	env.glow_enabled = true
+	env.glow_enabled = not is_web
 	env.glow_intensity = 0.65
 	env.glow_bloom = 0.18
 	env.glow_hdr_threshold = 1.05
@@ -336,7 +337,7 @@ func _build_office() -> void:
 	office_lamp.spot_range = 7.2
 	office_lamp.spot_angle = 58.0
 	office_lamp.light_volumetric_fog_energy = 1.6
-	office_lamp.shadow_enabled = true
+	office_lamp.shadow_enabled = not OS.has_feature("web")
 	office.add_child(office_lamp)
 	office_lamp.look_at(Vector3(0, 0.8, -2.2), Vector3.UP)
 

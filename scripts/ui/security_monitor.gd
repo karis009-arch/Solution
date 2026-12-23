@@ -136,11 +136,12 @@ func _build_ui() -> void:
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
 
-	# Real-time 3D SubViewport sharing the main World3D (own_world_3d = false)
+	# Real-time 3D SubViewport sharing the main World3D (lower gritty res on WebGL2 for smooth FPS!)
+	var is_web := OS.has_feature("web")
 	_cctv_viewport = SubViewport.new()
-	_cctv_viewport.size = Vector2i(780, 560)
+	_cctv_viewport.size = Vector2i(512, 368) if is_web else Vector2i(780, 560)
 	_cctv_viewport.own_world_3d = false
-	_cctv_viewport.msaa_3d = Viewport.MSAA_2X
+	_cctv_viewport.msaa_3d = Viewport.MSAA_DISABLED if is_web else Viewport.MSAA_2X
 	_cctv_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(_cctv_viewport)
 

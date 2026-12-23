@@ -19,6 +19,9 @@ var _eye_light: OmniLight3D
 var _anim_player: AnimationPlayer
 var _shadow_smoke: CPUParticles3D
 
+static var _cached_detail_norm: NoiseTexture2D = null
+static var _cached_detail_alb: NoiseTexture2D = null
+
 var _time: float = 0.0
 var _twitch_timer: float = 1.2
 var _twitch_offset: Vector3 = Vector3.ZERO
@@ -54,6 +57,8 @@ func set_behavior_state(new_state: String, exposed: bool = false) -> void:
 
 
 func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
 	_time += delta
 
 	# Horror head twitches (faster when chasing or jumpscaring, silent/still for HOLLOW)
@@ -151,13 +156,14 @@ func _process(delta: float) -> void:
 			_eye_light.light_energy = 0.92 + sin(_time * 2.1) * 0.14
 
 	if _shadow_smoke:
+		var is_web := OS.has_feature("web")
 		_shadow_smoke.emitting = true
 		if anim_state == "jumpscare" or anim_state == "glitch":
-			_shadow_smoke.amount = 42
+			_shadow_smoke.amount = 16 if is_web else 42
 			_shadow_smoke.spread = 85.0
 			_shadow_smoke.initial_velocity_max = 1.4
 		else:
-			_shadow_smoke.amount = 24
+			_shadow_smoke.amount = 10 if is_web else 24
 			_shadow_smoke.spread = 52.0
 			_shadow_smoke.initial_velocity_max = 0.65
 
@@ -220,9 +226,43 @@ func _load_or_build_model() -> void:
 			_build_distorted_rig()
 
 
+static func _ensure_detail_textures() -> void:
+	if _cached_detail_norm != null:
+		return
+	var is_web := OS.has_feature("web")
+	var n_noise := FastNoiseLite.new()
+	n_noise.frequency = 0.095
+	if is_web:
+		n_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX
+		n_noise.fractal_type = FastNoiseLite.FRACTAL_FBM
+		n_noise.fractal_octaves = 2
+	else:
+		n_noise.noise_type = FastNoiseLite.TYPE_CELLULAR
+		n_noise.fractal_type = FastNoiseLite.FRACTAL_FBM
+		n_noise.fractal_octaves = 4
+		n_noise.cellular_distance_function = FastNoiseLite.DISTANCE_EUCLIDEAN
+		n_noise.cellular_return_type = FastNoiseLite.RETURN_DISTANCE2_SUB
+
+	var sz := 128 if is_web else 256
+	_cached_detail_norm = NoiseTexture2D.new()
+	_cached_detail_norm.width = sz
+	_cached_detail_norm.height = sz
+	_cached_detail_norm.seamless = true
+	_cached_detail_norm.as_normal_map = true
+	_cached_detail_norm.bump_strength = 9.0 if is_web else 10.5
+	_cached_detail_norm.noise = n_noise
+
+	_cached_detail_alb = NoiseTexture2D.new()
+	_cached_detail_alb.width = sz
+	_cached_detail_alb.height = sz
+	_cached_detail_alb.seamless = true
+	_cached_detail_alb.noise = n_noise
+
+
 func _enhance_entity_materials(root_node: Node) -> void:
-	# Boost PBR micro-detail across all 3 entities so close-ups look gritty, fibrous & scary
-	# instead of smooth plastic! Skips emissive eyes and hollow diamond sigil.
+	# Boost PBR micro-detail across all 3 entities (uses shared cached textures for zero spawn hitch!)
+	_ensure_detail_textures()
+	var is_web := OS.has_feature("web")
 	if root_node is MeshInstance3D:
 		var mi := root_node as MeshInstance3D
 		if mi.mesh:
@@ -232,43 +272,20 @@ func _enhance_entity_materials(root_node: Node) -> void:
 					var std := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
 					if std.emission_enabled and std.emission_energy_multiplier > 1.5:
 						continue
-					# Sharper baked normal depth + crisp rim light separation in dark corridors
 					std.normal_enabled = true
-					std.normal_scale = 2.6 if specimen_id != "entity_002" else 2.2
+					std.normal_scale = 2.4 if specimen_id != "entity_002" else 2.0
 					std.rim_enabled = true
 					std.rim = 0.42 if specimen_id == "entity_002" else 0.55
 					std.rim_tint = 0.35
 					std.metallic_specular = 0.62 if specimen_id != "entity_002" else 0.25
 
-					# High-frequency procedural detail normal + grime multiply tiled 10x10!
-					var n_noise := FastNoiseLite.new()
-					n_noise.noise_type = FastNoiseLite.TYPE_CELLULAR
-					n_noise.frequency = 0.095
-					n_noise.fractal_type = FastNoiseLite.FRACTAL_FBM
-					n_noise.fractal_octaves = 4
-					n_noise.cellular_distance_function = FastNoiseLite.DISTANCE_EUCLIDEAN
-					n_noise.cellular_return_type = FastNoiseLite.RETURN_DISTANCE2_SUB
-
-					var d_norm := NoiseTexture2D.new()
-					d_norm.width = 256
-					d_norm.height = 256
-					d_norm.seamless = true
-					d_norm.as_normal_map = true
-					d_norm.bump_strength = 10.5
-					d_norm.noise = n_noise
-
-					var d_alb := NoiseTexture2D.new()
-					d_alb.width = 256
-					d_alb.height = 256
-					d_alb.seamless = true
-					d_alb.noise = n_noise
-
-					std.detail_enabled = true
-					std.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
-					std.detail_uv_layer = BaseMaterial3D.DETAIL_UV_1
-					std.detail_albedo = d_alb
-					std.detail_normal = d_norm
-					std.uv1_scale = Vector3(1.0, 1.0, 1.0)
+					if not is_web:
+						std.detail_enabled = true
+						std.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
+						std.detail_uv_layer = BaseMaterial3D.DETAIL_UV_1
+						std.detail_albedo = _cached_detail_alb
+						std.detail_normal = _cached_detail_norm
+						std.uv1_scale = Vector3(1.0, 1.0, 1.0)
 					mi.set_surface_override_material(s_idx, std)
 
 	for child in root_node.get_children():
