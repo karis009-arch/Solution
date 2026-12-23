@@ -25,6 +25,7 @@ static var _cached_detail_alb: NoiseTexture2D = null
 var _time: float = 0.0
 var _twitch_timer: float = 1.2
 var _twitch_offset: Vector3 = Vector3.ZERO
+var _is_web: bool = false
 
 
 func setup(id: String, glow_col: Color) -> void:
@@ -33,6 +34,7 @@ func setup(id: String, glow_col: Color) -> void:
 
 
 func _ready() -> void:
+	_is_web = OS.has_feature("web")
 	_model_pivot = Node3D.new()
 	add_child(_model_pivot)
 
@@ -156,14 +158,14 @@ func _process(delta: float) -> void:
 			_eye_light.light_energy = 0.92 + sin(_time * 2.1) * 0.14
 
 	if _shadow_smoke:
-		var is_web := OS.has_feature("web")
 		_shadow_smoke.emitting = true
+		var want_amt := (14 if _is_web else 42) if (anim_state == "jumpscare" or anim_state == "glitch") else (8 if _is_web else 24)
+		if _shadow_smoke.amount != want_amt:
+			_shadow_smoke.amount = want_amt
 		if anim_state == "jumpscare" or anim_state == "glitch":
-			_shadow_smoke.amount = 16 if is_web else 42
 			_shadow_smoke.spread = 85.0
 			_shadow_smoke.initial_velocity_max = 1.4
 		else:
-			_shadow_smoke.amount = 10 if is_web else 24
 			_shadow_smoke.spread = 52.0
 			_shadow_smoke.initial_velocity_max = 0.65
 
@@ -319,7 +321,7 @@ func _build_shadow_smoke_vfx() -> void:
 	_shadow_smoke = CPUParticles3D.new()
 	_shadow_smoke.position = Vector3(0.0, 0.95, 0.0)
 	_shadow_smoke.mesh = q
-	_shadow_smoke.amount = 24
+	_shadow_smoke.amount = 8 if _is_web else 24
 	_shadow_smoke.lifetime = 2.1
 	_shadow_smoke.randomness = 0.45
 	_shadow_smoke.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX

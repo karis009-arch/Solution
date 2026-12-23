@@ -58,11 +58,19 @@ var _was_high_noise: bool = false
 var _overlay_badge: Label
 var _overlay_stats: Label
 var _overlay_tween: Tween
+var _hud_redraw_timer: float = 0.0
+var _is_web: bool = false
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	get_tree().paused = false
+	_is_web = OS.has_feature("web")
+	if _is_web and crt_overlay and ResourceLoader.exists("res://shaders/cctv_crt_web.gdshader"):
+		# Replace screen-reading shader with zero-copy overlay on WebGL2 / Mobile!
+		var web_mat := ShaderMaterial.new()
+		web_mat.shader = load("res://shaders/cctv_crt_web.gdshader")
+		crt_overlay.material = web_mat
 	_build_hud_and_overlays()
 	_spawn_specimens()
 	_sync_entity_states()
@@ -72,6 +80,8 @@ func _ready() -> void:
 	EventBus.power_changed.connect(_on_power_changed)
 	EventBus.power_depleted.connect(_on_power_depleted)
 	EventBus.jumpscare_triggered.connect(_on_jumpscare_triggered)
+	EventBus.camera_switched.connect(func(_cam_id: String) -> void: _update_entity_visibility())
+	EventBus.monitor_toggled.connect(func(_is_open: bool) -> void: _update_entity_visibility())
 	EventBus.specimen_moved.connect(func(_id: String, _from: String, to_room: String, _silent: bool) -> void:
 		_sync_entity_states()
 		if to_room == "OVERHEAD_VENT":
@@ -130,7 +140,13 @@ func _process(delta: float) -> void:
 		_update_noise_display()
 
 	if _hud_canvas:
-		_hud_canvas.queue_redraw()
+		if _is_web:
+			_hud_redraw_timer -= delta
+			if _hud_redraw_timer <= 0.0:
+				_hud_redraw_timer = 0.065
+				_hud_canvas.queue_redraw()
+		else:
+			_hud_canvas.queue_redraw()
 	_sync_entity_behavior_states()
 
 	if is_blackout:
@@ -310,6 +326,25 @@ func _sync_entity_states() -> void:
 		or room_counts.has("OVERHEAD_VENT")
 	)
 	_sync_entity_behavior_states()
+	_update_entity_visibility()
+
+
+func _update_entity_visibility() -> void:
+	# Only render & CPU-skin entities that are actually visible in the active view!
+	for agent in _agents:
+		var id := agent.data.specimen_id
+		var actor: EntityActor3D = _actors.get(id, null)
+		if actor == null:
+			continue
+		var vis := false
+		if _jumpscare_timer > 0.0:
+			vis = (id == _jumpscare_id)
+		elif is_monitor_open and monitor_ui:
+			vis = (agent.current_room == monitor_ui.selected_cam)
+		else:
+			vis = (agent.current_room in ["LEFT_DOOR", "RIGHT_DOOR", "OVERHEAD_VENT"]) or (is_blackout and id == "entity_001")
+		actor.visible = vis
+		actor.process_mode = Node.PROCESS_MODE_INHERIT if vis else Node.PROCESS_MODE_DISABLED
 
 
 func _sync_entity_behavior_states() -> void:
@@ -398,6 +433,7 @@ func _on_power_depleted() -> void:
 	var actor: EntityActor3D = _actors.get("entity_001", null)
 	if actor:
 		actor.global_transform = facility_3d.get_entity_transform("LEFT_DOOR", 0)
+	_update_entity_visibility()
 
 
 func _on_jumpscare_triggered(specimen_id: String, specimen_name: String) -> void:
@@ -417,6 +453,9 @@ func _on_jumpscare_triggered(specimen_id: String, specimen_name: String) -> void
 	var actor: EntityActor3D = _actors.get(_jumpscare_id, null)
 	if actor:
 		actor.set_behavior_state("jumpscare", true)
+	if facility_3d:
+		facility_3d.set_monitor_view(false, "", false)
+	_update_entity_visibility()
 	_update_jumpscare_3d()
 
 

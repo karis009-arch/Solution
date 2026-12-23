@@ -29,6 +29,17 @@ var _flash_timer: float = 0.0
 var _static_sfx_cd: float = 0.0
 var _hollow_on_cam: bool = false
 var _cam_pan_time: float = 0.0
+var _ui_refresh_timer: float = 0.0
+var _last_glitch_u: float = -1.0
+var _last_noise_u: float = -1.0
+var _is_web: bool = false
+var _sb_cam_sel_n: StyleBoxFlat
+var _sb_cam_sel_h: StyleBoxFlat
+var _sb_cam_sel_p: StyleBoxFlat
+var _sb_cam_idle_n: StyleBoxFlat
+var _sb_cam_idle_h: StyleBoxFlat
+var _sb_cam_idle_p: StyleBoxFlat
+var _sb_empty: StyleBoxEmpty
 var _flip_tween: Tween
 var _base_cam_xform: Transform3D = Transform3D.IDENTITY
 
@@ -42,6 +53,15 @@ func setup(facility_map: FacilityMap, facility_3d: Facility3D, agents: Array[Spe
 
 
 func _ready() -> void:
+	_is_web = OS.has_feature("web")
+	_sb_empty = StyleBoxEmpty.new()
+	_sb_cam_sel_n = UITheme.make_button_box(Color(0.09, 0.20, 0.22), UITheme.COL_CYAN, 5)
+	_sb_cam_sel_h = UITheme.make_button_box(Color(0.09, 0.20, 0.22).lightened(0.12), UITheme.COL_CYAN.lightened(0.2), 7)
+	_sb_cam_sel_p = UITheme.make_button_box(UITheme.COL_CYAN * 0.35, Color.WHITE, 7)
+	_sb_cam_idle_n = UITheme.make_button_box(Color(0.04, 0.07, 0.09), UITheme.COL_BORDER, 5)
+	_sb_cam_idle_h = UITheme.make_button_box(Color(0.04, 0.07, 0.09).lightened(0.12), UITheme.COL_BORDER.lightened(0.2), 7)
+	_sb_cam_idle_p = UITheme.make_button_box(UITheme.COL_BORDER * 0.35, Color.WHITE, 7)
+
 	visible = false
 	_build_ui()
 	EventBus.specimen_moved.connect(_on_specimen_moved)
@@ -51,6 +71,8 @@ func _ready() -> void:
 			_flip_tween.kill()
 		if _cctv_viewport:
 			_cctv_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		if _facility_3d:
+			_facility_3d.set_monitor_view(false, selected_cam, false)
 		visible = false
 	)
 
@@ -63,14 +85,23 @@ func _on_monitor_toggled(is_open: bool) -> void:
 		visible = true
 		if _cctv_viewport:
 			_cctv_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		if _facility_3d:
+			_facility_3d.set_monitor_view(true, selected_cam, false)
 		position.y = 720.0
 		modulate.a = 0.4
 		_flip_tween = create_tween().set_parallel(true)
 		_flip_tween.tween_property(self, "position:y", 0.0, 0.16).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 		_flip_tween.tween_property(self, "modulate:a", 1.0, 0.12)
+		_flip_tween.chain().tween_callback(func() -> void:
+			# Once tablet covers the full screen, hide the office so WebGL2 doesn't render 2 scenes!
+			if visible and _facility_3d:
+				_facility_3d.set_monitor_view(true, selected_cam, true)
+		)
 		_trigger_glitch(0.45)
 		_select_camera(selected_cam)
 	else:
+		if _facility_3d:
+			_facility_3d.set_monitor_view(false, selected_cam, false)
 		_flip_tween = create_tween().set_parallel(true)
 		_flip_tween.tween_property(self, "position:y", 720.0, 0.14).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
 		_flip_tween.tween_property(self, "modulate:a", 0.2, 0.12)
@@ -113,17 +144,25 @@ func _process(delta: float) -> void:
 	if _crt_overlay and _crt_overlay.material is ShaderMaterial:
 		var mat := _crt_overlay.material as ShaderMaterial
 		var g := clampf(_glitch_timer * 2.4 + (0.28 if (_hollow_on_cam and visible) else 0.0), 0.0, 1.0) if visible else 0.0
-		mat.set_shader_parameter("glitch_strength", g)
-		mat.set_shader_parameter("noise_intensity", (0.22 if _hollow_on_cam else 0.10) if visible else 0.035)
-		mat.set_shader_parameter("curvature", 0.065 if visible else 0.028)
+		var n := (0.22 if _hollow_on_cam else 0.10) if visible else 0.035
+		if absf(g - _last_glitch_u) > 0.01:
+			_last_glitch_u = g
+			mat.set_shader_parameter("glitch_strength", g)
+		if absf(n - _last_noise_u) > 0.005:
+			_last_noise_u = n
+			mat.set_shader_parameter("noise_intensity", n)
+			if not _is_web:
+				mat.set_shader_parameter("curvature", 0.065 if visible else 0.028)
 
 	if visible:
 		if _cctv_camera:
 			var pan_angle := sin(_cam_pan_time * 0.45) * 0.18
 			_cctv_camera.global_transform = _base_cam_xform.rotated_local(Vector3.UP, pan_angle)
-		_update_buttons()
-		_feed_frame.queue_redraw()
-		_map_canvas.queue_redraw()
+		_ui_refresh_timer -= delta
+		if _ui_refresh_timer <= 0.0:
+			_ui_refresh_timer = 0.12
+			_update_buttons()
+			_feed_frame.queue_redraw()
 
 
 func _build_ui() -> void:
@@ -132,16 +171,15 @@ func _build_ui() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 
 	var bg := ColorRect.new()
-	bg.color = Color(0.015, 0.025, 0.028, 0.96)
+	bg.color = Color(0.015, 0.025, 0.028, 1.0)
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
 
 	# Real-time 3D SubViewport sharing the main World3D (lower gritty res on WebGL2 for smooth FPS!)
-	var is_web := OS.has_feature("web")
 	_cctv_viewport = SubViewport.new()
-	_cctv_viewport.size = Vector2i(512, 368) if is_web else Vector2i(780, 560)
+	_cctv_viewport.size = Vector2i(480, 344) if _is_web else Vector2i(780, 560)
 	_cctv_viewport.own_world_3d = false
-	_cctv_viewport.msaa_3d = Viewport.MSAA_DISABLED if is_web else Viewport.MSAA_2X
+	_cctv_viewport.msaa_3d = Viewport.MSAA_DISABLED if _is_web else Viewport.MSAA_2X
 	_cctv_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(_cctv_viewport)
 
@@ -244,8 +282,26 @@ func _select_camera(cam_id: String) -> void:
 	selected_cam = cam_id
 	if _facility_3d:
 		_base_cam_xform = _facility_3d.get_camera_transform(cam_id)
+		if visible:
+			var hide_off := (_flip_tween == null or not _flip_tween.is_running())
+			_facility_3d.set_monitor_view(true, cam_id, hide_off)
+	_refresh_cam_button_styles()
+	_update_buttons()
+	if _map_canvas:
+		_map_canvas.queue_redraw()
 	_trigger_glitch(0.28)
 	EventBus.camera_switched.emit(cam_id)
+
+
+func _refresh_cam_button_styles() -> void:
+	for cam_id: String in _cam_buttons.keys():
+		var btn: Button = _cam_buttons[cam_id]
+		var is_sel: bool = (cam_id == selected_cam)
+		btn.text = ("%s%s" % ["> " if is_sel else "", cam_id.replace("_", " ")])
+		btn.add_theme_stylebox_override("normal", _sb_cam_sel_n if is_sel else _sb_cam_idle_n)
+		btn.add_theme_stylebox_override("hover", _sb_cam_sel_h if is_sel else _sb_cam_idle_h)
+		btn.add_theme_stylebox_override("pressed", _sb_cam_sel_p if is_sel else _sb_cam_idle_p)
+		btn.add_theme_stylebox_override("focus", _sb_empty)
 
 
 func _on_lure_pressed() -> void:
@@ -311,12 +367,6 @@ func _update_buttons() -> void:
 	else:
 		_flash_btn.text = "TRIGGER CCTV UV FLASH (Reveals & Stuns 002)"
 		_flash_btn.disabled = false
-
-	for cam_id: String in _cam_buttons.keys():
-		var btn: Button = _cam_buttons[cam_id]
-		var is_sel: bool = (cam_id == selected_cam)
-		btn.text = ("%s%s" % ["> " if is_sel else "", cam_id.replace("_", " ")])
-		UITheme.style_accent_button(btn, UITheme.COL_CYAN if is_sel else UITheme.COL_BORDER, Color(0.09, 0.20, 0.22) if is_sel else Color(0.04, 0.07, 0.09))
 
 
 func _draw_feed_overlay() -> void:

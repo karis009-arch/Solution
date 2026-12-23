@@ -28,6 +28,9 @@ var _office_flicker_timer: float = 0.0
 var _cam_mounts: Dictionary = {}  # room_id -> Transform3D
 var _entity_spots: Dictionary = {} # room_id -> Transform3D
 var _room_lights: Dictionary = {}  # room_id -> OmniLight3D
+var _room_nodes: Dictionary = {}   # room_id -> Node3D
+var _office_root: Node3D
+var _is_web: bool = false
 
 var left_door_closed: bool = false
 var right_door_closed: bool = false
@@ -50,10 +53,12 @@ var _mat_copper: StandardMaterial3D
 
 
 func _ready() -> void:
+	_is_web = OS.has_feature("web")
 	_init_materials()
 	_build_world_environment()
 	_build_office()
 	_build_cameras_and_rooms()
+	set_monitor_view(false, "CAM_01")
 
 	EventBus.door_toggled.connect(_on_door_toggled)
 	EventBus.vent_toggled.connect(_on_vent_toggled)
@@ -129,6 +134,17 @@ func set_hollow_room(room_id: String) -> void:
 		var l: OmniLight3D = _room_lights[r_id]
 		# ENTITY-002 dims the room light where it hides to camouflage in darkness!
 		l.light_energy = 0.28 if (r_id == _hollow_room) else 3.2
+
+
+func set_monitor_view(is_monitor_open: bool, active_cam: String, hide_office: bool = false) -> void:
+	if _office_root:
+		_office_root.visible = not (is_monitor_open and hide_office)
+	for r_id: String in _room_nodes.keys():
+		var r_node: Node3D = _room_nodes[r_id]
+		var show_room := is_monitor_open and (r_id == active_cam)
+		r_node.visible = show_room
+		if _room_lights.has(r_id):
+			(_room_lights[r_id] as OmniLight3D).visible = show_room
 
 
 func _on_door_toggled(side: String, closed: bool) -> void:
@@ -236,6 +252,7 @@ func _build_world_environment() -> void:
 func _build_office() -> void:
 	var office := Node3D.new()
 	office.name = "SecurityOffice3D"
+	_office_root = office
 	add_child(office)
 
 	# Floor, ceiling (with Overhead Vent opening at x=-0.7..0.7, z=-2.2..-0.9), back & front walls
@@ -371,7 +388,7 @@ func _build_office() -> void:
 	left_light.spot_angle = 40.0
 	left_light.light_volumetric_fog_energy = 2.8
 	left_light.light_energy = 0.0
-	left_light.shadow_enabled = true
+	left_light.shadow_enabled = not _is_web
 	office.add_child(left_light)
 	left_light.look_at(Vector3(-6.2, 1.1, -1.3), Vector3.UP)
 
@@ -382,7 +399,7 @@ func _build_office() -> void:
 	right_light.spot_angle = 40.0
 	right_light.light_volumetric_fog_energy = 2.8
 	right_light.light_energy = 0.0
-	right_light.shadow_enabled = true
+	right_light.shadow_enabled = not _is_web
 	office.add_child(right_light)
 	right_light.look_at(Vector3(6.2, 1.1, -1.3), Vector3.UP)
 
@@ -488,9 +505,11 @@ func _build_room_shell(room_id: String, center: Vector3, sz: Vector3, light_col:
 	light.light_color = light_col
 	light.light_energy = 3.2
 	light.omni_range = 10.5
-	light.shadow_enabled = true
+	# OmniLight3D shadows render 6 cube faces per light (36 extra passes for 6 rooms!) — disable on WebGL2!
+	light.shadow_enabled = not _is_web
 	root.add_child(light)
 	_room_lights[room_id] = light
+	_room_nodes[room_id] = root
 
 	_cam_mounts[room_id] = _look_xform(center + cam_local, center + Vector3(0, 1.1, -0.5))
 
