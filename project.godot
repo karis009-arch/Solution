@@ -171,5 +171,6 @@ toggle_right_door={
 
 [rendering]
 
+textures/vram_compression/import_etc2_astc=true
 renderer/rendering_method.mobile="gl_compatibility"
 renderer/rendering_method.web="gl_compatibility"
