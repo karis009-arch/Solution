@@ -7,6 +7,10 @@ const SAMPLE_RATE := 22050
 var _sounds: Dictionary = {}
 var _pool: Array[AudioStreamPlayer] = []
 var _ambient_player: AudioStreamPlayer
+var _room_amb_player: AudioStreamPlayer
+var _heartbeat_player: AudioStreamPlayer
+var _active_room_amb_key: String = ""
+var _threat_level: float = 0.0
 
 
 func _ready() -> void:
@@ -20,8 +24,18 @@ func _ready() -> void:
 	_ambient_player.volume_db = -18.0
 	add_child(_ambient_player)
 
+	_room_amb_player = AudioStreamPlayer.new()
+	_room_amb_player.volume_db = -20.0
+	add_child(_room_amb_player)
+
+	_heartbeat_player = AudioStreamPlayer.new()
+	_heartbeat_player.volume_db = -40.0
+	add_child(_heartbeat_player)
+
 	_build_procedural_library()
 	_connect_signals()
+	EventBus.settings_changed.connect(_apply_live_volumes)
+	_apply_live_volumes()
 
 
 func _connect_signals() -> void:
@@ -109,20 +123,69 @@ func start_ambient() -> void:
 	if _sounds.has("ambient") and not _ambient_player.playing:
 		_ambient_player.stream = _sounds["ambient"]
 		_ambient_player.play()
+	_apply_live_volumes()
 
 
 func stop_ambient() -> void:
 	if _ambient_player.playing:
 		_ambient_player.stop()
+	if _room_amb_player.playing:
+		_room_amb_player.stop()
+	if _heartbeat_player.playing:
+		_heartbeat_player.stop()
+	_active_room_amb_key = ""
+
+
+func set_monitor_room_audio(is_open: bool, cam_id: String) -> void:
+	var key := ""
+	if is_open:
+		if cam_id == "CAM_09" or cam_id == "CAM_06":
+			key = "amb_reactor"
+		elif cam_id in ["VENT_01", "VENT_02", "CAM_05", "CAM_10"]:
+			key = "amb_vent"
+		elif cam_id in ["CAM_01", "CAM_07", "CAM_08"]:
+			key = "amb_cryo"
+	if key == _active_room_amb_key:
+		return
+	_active_room_amb_key = key
+	if key.is_empty() or not _sounds.has(key):
+		_room_amb_player.stop()
+	else:
+		_room_amb_player.stream = _sounds[key]
+		_room_amb_player.play()
+	_apply_live_volumes()
+
+
+func set_threat_level(level: float) -> void:
+	_threat_level = clampf(level, 0.0, 1.0)
+	if _threat_level > 0.28 and _sounds.has("heartbeat"):
+		if not _heartbeat_player.playing:
+			_heartbeat_player.stream = _sounds["heartbeat"]
+			_heartbeat_player.play()
+		_heartbeat_player.pitch_scale = lerpf(0.92, 1.38, _threat_level)
+		var hb_db := lerpf(-26.0, -3.5, _threat_level) + linear_to_db(maxf(0.001, SaveManager.ambient_volume))
+		_heartbeat_player.volume_db = hb_db
+	elif _heartbeat_player.playing:
+		_heartbeat_player.stop()
+
+
+func _apply_live_volumes() -> void:
+	var amb_off := linear_to_db(maxf(0.001, SaveManager.ambient_volume))
+	if _ambient_player:
+		_ambient_player.volume_db = -18.0 + amb_off
+	if _room_amb_player:
+		_room_amb_player.volume_db = -14.0 + amb_off
+	if _heartbeat_player and _heartbeat_player.playing:
+		_heartbeat_player.volume_db = lerpf(-26.0, -3.5, _threat_level) + amb_off
 
 
 func play_sfx(sound_name: String, volume_db: float = 0.0, pitch_jitter: float = 0.05) -> void:
-	if not _sounds.has(sound_name):
+	if not _sounds.has(sound_name) or SaveManager.sfx_volume <= 0.01:
 		return
 	for player in _pool:
 		if not player.playing:
 			player.stream = _sounds[sound_name]
-			player.volume_db = volume_db
+			player.volume_db = volume_db + linear_to_db(maxf(0.001, SaveManager.sfx_volume))
 			player.pitch_scale = randf_range(1.0 - pitch_jitter, 1.0 + pitch_jitter)
 			player.play()
 			return
@@ -155,6 +218,10 @@ func _build_procedural_library() -> void:
 	_sounds["jumpscare_003"] = _synth_jumpscare_variant(1.15, 3)
 	_sounds["shift_clear"] = _synth_chime([523.25, 659.25, 783.99, 1046.5], 0.18)
 	_sounds["ambient"] = _synth_ambient_loop(4.0)
+	_sounds["amb_reactor"] = _synth_reactor_hum(2.5)
+	_sounds["amb_vent"] = _synth_vent_wind(3.0)
+	_sounds["amb_cryo"] = _synth_cryo_hum(3.0)
+	_sounds["heartbeat"] = _synth_heartbeat(0.95)
 
 
 func _make_wav(samples: PackedFloat32Array, loop: bool = false) -> AudioStreamWAV:
@@ -383,4 +450,54 @@ func _synth_ambient_loop(duration: float) -> AudioStreamWAV:
 		var drone := (sin(TAU * 42.0 * t) * 0.34 + sin(TAU * 63.0 * t) * 0.18 + sin(TAU * 84.5 * t) * 0.10) * lfo
 		lp = lp * 0.90 + randf_range(-0.18, 0.18) * 0.10
 		buf[i] = clampf(drone + lp, -1.0, 1.0) * 0.62
+	return _make_wav(buf, true)
+
+
+func _synth_reactor_hum(duration: float) -> AudioStreamWAV:
+	var count := int(SAMPLE_RATE * duration)
+	var buf := PackedFloat32Array()
+	buf.resize(count)
+	for i in count:
+		var t := float(i) / SAMPLE_RATE
+		var pulse := 0.78 + 0.22 * sin(TAU * 2.0 * t / duration)
+		var hum := sin(TAU * 55.0 * t) * 0.42 + sin(TAU * 110.0 * t) * 0.22 + sin(TAU * 165.0 * t) * 0.10
+		buf[i] = clampf(hum * pulse, -1.0, 1.0) * 0.65
+	return _make_wav(buf, true)
+
+
+func _synth_vent_wind(duration: float) -> AudioStreamWAV:
+	var count := int(SAMPLE_RATE * duration)
+	var buf := PackedFloat32Array()
+	buf.resize(count)
+	var lp := 0.0
+	for i in count:
+		var t := float(i) / SAMPLE_RATE
+		var gust := 0.60 + 0.40 * sin(TAU * t / duration)
+		lp = lp * 0.88 + randf_range(-1.0, 1.0) * 0.12
+		var moan := sin(TAU * 92.0 * t + sin(TAU * t / duration) * 1.6) * 0.12
+		buf[i] = clampf((lp * 0.85 + moan) * gust, -1.0, 1.0) * 0.58
+	return _make_wav(buf, true)
+
+
+func _synth_cryo_hum(duration: float) -> AudioStreamWAV:
+	var count := int(SAMPLE_RATE * duration)
+	var buf := PackedFloat32Array()
+	buf.resize(count)
+	for i in count:
+		var t := float(i) / SAMPLE_RATE
+		var swell := 0.75 + 0.25 * sin(TAU * t / duration)
+		var tone := sin(TAU * 148.0 * t) * 0.24 + sin(TAU * 222.0 * t) * 0.14 + sin(TAU * 296.0 * t) * 0.06
+		buf[i] = clampf(tone * swell, -1.0, 1.0) * 0.48
+	return _make_wav(buf, true)
+
+
+func _synth_heartbeat(duration: float) -> AudioStreamWAV:
+	var count := int(SAMPLE_RATE * duration)
+	var buf := PackedFloat32Array()
+	buf.resize(count)
+	for i in count:
+		var t := float(i) / SAMPLE_RATE
+		var b1 := exp(-pow((t - 0.12) * 28.0, 2.0)) * sin(TAU * 52.0 * t)
+		var b2 := exp(-pow((t - 0.31) * 32.0, 2.0)) * sin(TAU * 46.0 * t) * 0.78
+		buf[i] = clampf((b1 + b2) * 0.92, -1.0, 1.0)
 	return _make_wav(buf, true)

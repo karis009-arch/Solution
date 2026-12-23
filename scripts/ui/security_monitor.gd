@@ -23,7 +23,9 @@ var _status_label: Label
 var _lure_btn: Button
 var _flash_btn: Button
 var _vent_gate_btn: Button
+var _reboot_btn: Button
 var _vent_gate_closed: bool = false
+var _substation_faulted: bool = false
 var _cam_buttons: Dictionary = {}
 
 var _glitch_timer: float = 0.0
@@ -75,6 +77,14 @@ func _ready() -> void:
 			if _map_canvas:
 				_map_canvas.queue_redraw()
 	)
+	EventBus.substation_fault_changed.connect(func(faulted: bool) -> void:
+		_substation_faulted = faulted
+		_update_buttons()
+		if _map_canvas:
+			_map_canvas.queue_redraw()
+	)
+	EventBus.settings_changed.connect(_apply_quality_preset)
+	_apply_quality_preset()
 	EventBus.power_depleted.connect(func() -> void:
 		if _flip_tween and _flip_tween.is_valid():
 			_flip_tween.kill()
@@ -109,7 +119,9 @@ func _on_monitor_toggled(is_open: bool) -> void:
 		)
 		_trigger_glitch(0.45)
 		_select_camera(selected_cam)
+		AudioManager.set_monitor_room_audio(true, selected_cam)
 	else:
+		AudioManager.set_monitor_room_audio(false, "")
 		if _facility_3d:
 			_facility_3d.set_monitor_view(false, selected_cam, false)
 		_flip_tween = create_tween().set_parallel(true)
@@ -272,6 +284,31 @@ func _build_ui() -> void:
 	_vent_gate_btn.pressed.connect(func() -> void: EventBus.vent_gate_toggled.emit("v2_v1", not _vent_gate_closed))
 	side_panel.add_child(_vent_gate_btn)
 
+	# Contextual CAM 06 Substation Breaker Reboot button overlaid cleanly on feed bottom when faulted!
+	_reboot_btn = Button.new()
+	_reboot_btn.visible = false
+	_reboot_btn.position = Vector2(218, 564)
+	_reboot_btn.size = Vector2(400, 52)
+	_reboot_btn.text = "[R] REBOOT CAM 06 SUBSTATION (+4% PWR)"
+	UITheme.style_accent_button(_reboot_btn, UITheme.COL_CRIMSON, Color(0.22, 0.05, 0.06))
+	_reboot_btn.pressed.connect(func() -> void: EventBus.substation_reset_triggered.emit())
+	add_child(_reboot_btn)
+
+
+func _apply_quality_preset() -> void:
+	if _cctv_viewport == null:
+		return
+	var q := SaveManager.graphics_quality
+	if q == "low":
+		_cctv_viewport.size = Vector2i(384, 276)
+		_cctv_viewport.msaa_3d = Viewport.MSAA_DISABLED
+	elif q == "high" and not _is_web:
+		_cctv_viewport.size = Vector2i(780, 560)
+		_cctv_viewport.msaa_3d = Viewport.MSAA_2X
+	else:
+		_cctv_viewport.size = Vector2i(480, 344) if _is_web else Vector2i(640, 460)
+		_cctv_viewport.msaa_3d = Viewport.MSAA_DISABLED
+
 
 func _populate_minimap_buttons() -> void:
 	for btn in _cam_buttons.values():
@@ -307,6 +344,8 @@ func _select_camera(cam_id: String) -> void:
 	_update_buttons()
 	if _map_canvas:
 		_map_canvas.queue_redraw()
+	if visible:
+		AudioManager.set_monitor_room_audio(true, cam_id)
 	_trigger_glitch(0.28)
 	EventBus.camera_switched.emit(cam_id)
 
@@ -370,12 +409,19 @@ func _update_buttons() -> void:
 		_status_label.text = "ALERT: MOTION DETECTED (%s)" % ", ".join(occupants)
 		_status_label.add_theme_color_override("font_color", Color(1.0, 0.42, 0.42))
 
+	var lure_in_range := _is_lure_in_range(selected_cam)
 	if lure_cooldown > 0.0:
 		_lure_btn.text = "AUDIO LURE RECHARGING (%.1fs)" % lure_cooldown
 		_lure_btn.disabled = true
+	elif lure_in_range:
+		_lure_btn.text = "PLAY AUDIO LURE AT %s  [IN RANGE!]" % selected_cam.replace("_", " ")
+		_lure_btn.disabled = false
 	else:
 		_lure_btn.text = "PLAY AUDIO LURE AT %s (Distracts 001)" % selected_cam.replace("_", " ")
 		_lure_btn.disabled = false
+
+	if _reboot_btn:
+		_reboot_btn.visible = _substation_faulted and selected_cam == "CAM_06"
 
 	if reset_cooldown > 0.0:
 		_flash_btn.text = "UV FLASH RECHARGING (%.1fs)" % reset_cooldown
@@ -428,6 +474,15 @@ func _draw_feed_overlay() -> void:
 			_feed_frame.draw_string(ThemeDB.fallback_font, Vector2(w * 0.5 - 92, h * 0.5), "[ SIGNAL INTERRUPTED ]", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0, 0.38, 0.38, 0.85))
 
 
+func _is_lure_in_range(cam_id: String) -> bool:
+	if _facility_map == null or cam_id == "LEFT_DOOR":
+		return false
+	for agent in _agents:
+		if agent.data.detects_sound and _facility_map.are_adjacent(agent.current_room, cam_id):
+			return true
+	return false
+
+
 func _draw_minimap() -> void:
 	if _facility_map == null:
 		return
@@ -454,6 +509,25 @@ func _draw_minimap() -> void:
 		_map_canvas.draw_line(mid + Vector2(-28, 0), mid + Vector2(28, 0), gcol, 4.0 if _vent_gate_closed else 2.0)
 		if _vent_gate_closed:
 			_map_canvas.draw_string(ThemeDB.fallback_font, mid + Vector2(32, 4), "SEALED", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, gcol)
+
+	# Highlight Audio Lure range (adjacent rooms around ENTITY-001) + CAM_06 Substation Fault beacon!
+	for agent in _agents:
+		if agent.data.detects_sound:
+			var e1_room := _facility_map.get_room(agent.current_room)
+			if e1_room:
+				for nb_id: String in e1_room.adjacent_rooms:
+					if nb_id == "LEFT_DOOR":
+						continue
+					var nb := _facility_map.get_room(nb_id)
+					if nb:
+						var npos := Vector2(nb.map_position.x * sz.x, nb.map_position.y * sz.y)
+						_map_canvas.draw_arc(npos, 22.0, 0, TAU, 24, Color(1.0, 0.72, 0.22, 0.65), 2.0)
+	if _substation_faulted:
+		var r6 := _facility_map.get_room("CAM_06")
+		if r6:
+			var p6 := Vector2(r6.map_position.x * sz.x, r6.map_position.y * sz.y)
+			_map_canvas.draw_arc(p6, 26.0, 0, TAU, 24, Color(1.0, 0.22, 0.22, 0.92), 3.0)
+			_map_canvas.draw_string(ThemeDB.fallback_font, p6 + Vector2(-24, -18), "FAULT!", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.3, 0.3))
 
 	var you_rect := Rect2(sz.x * 0.5 - 42, sz.y * 0.91 - 14, 84, 28)
 	_map_canvas.draw_rect(you_rect, Color(0.14, 0.35, 0.42))

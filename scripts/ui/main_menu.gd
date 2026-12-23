@@ -4,7 +4,7 @@ extends Control
 ## in a SubViewport, interactive Dossier Tabs (Briefing, Entity Database, Custom Shift),
 ## Night Selector pills, and custom tactical HUD framing.
 
-enum TabMode { BRIEFING, ENTITIES, CUSTOM }
+enum TabMode { BRIEFING, ENTITIES, CUSTOM, SETTINGS }
 
 var _active_tab: TabMode = TabMode.BRIEFING
 var _preview_entity_idx: int = 0
@@ -14,8 +14,10 @@ var _bg_canvas: Control
 var _tab_briefing: Control
 var _tab_entities: Control
 var _tab_custom: Control
+var _tab_settings: Control
 var _tab_btns: Array[Button] = []
 var _night_btns: Array[Button] = []
+var _quality_btns: Array[Button] = []
 
 var _preview_vp: SubViewport
 var _preview_pivot: Node3D
@@ -101,6 +103,11 @@ func _build_3d_showcase() -> void:
 	_preview_vp.transparent_bg = true
 	_preview_vp.msaa_3d = Viewport.MSAA_DISABLED if is_web else Viewport.MSAA_2X
 	add_child(_preview_vp)
+	EventBus.settings_changed.connect(func() -> void:
+		var q := SaveManager.graphics_quality
+		_preview_vp.size = Vector2i(300, 360) if q == "low" else (Vector2i(380, 450) if is_web else Vector2i(520, 620))
+		_preview_vp.msaa_3d = Viewport.MSAA_2X if (q == "high" and not is_web) else Viewport.MSAA_DISABLED
+	)
 
 	var stage := Node3D.new()
 	_preview_vp.add_child(stage)
@@ -289,7 +296,7 @@ func _build_ui() -> void:
 	tab_bar.add_theme_constant_override("separation", 8)
 	add_child(tab_bar)
 
-	var tab_titles := ["01 // PROTOCOLS & KEYS", "02 // ENTITY DATABASE", "03 // CUSTOM SANDBOX"]
+	var tab_titles := ["01 // KEYS", "02 // ENTITIES", "03 // CUSTOM", "04 // SETTINGS"]
 	for t_i in tab_titles.size():
 		var tb := Button.new()
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -306,6 +313,7 @@ func _build_ui() -> void:
 	_build_briefing_tab(term_panel)
 	_build_entities_tab(term_panel)
 	_build_custom_tab(term_panel)
+	_build_settings_tab(term_panel)
 
 	# Live 3D Hologram Specimen Bay inside the right half of the Terminal
 	var showcase_rect := TextureRect.new()
@@ -459,11 +467,130 @@ func _build_custom_tab(parent: Control) -> void:
 	_tab_custom.add_child(launch)
 
 
+func _build_settings_tab(parent: Control) -> void:
+	_tab_settings = Control.new()
+	_tab_settings.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	parent.add_child(_tab_settings)
+
+	var head := Label.new()
+	head.text = "SYSTEM SETTINGS // AUDIO, CONTROLS & PERFORMANCE"
+	head.position = Vector2(24, 20)
+	head.add_theme_font_size_override("font_size", 14)
+	head.add_theme_color_override("font_color", UITheme.COL_AMBER)
+	_tab_settings.add_child(head)
+
+	var slider_specs := [
+		["MASTER VOLUME", SaveManager.master_volume, 0.0, 1.0, 0.05, "pct", "master"],
+		["SFX VOLUME", SaveManager.sfx_volume, 0.0, 1.0, 0.05, "pct", "sfx"],
+		["AMBIENT / HEARTBEAT", SaveManager.ambient_volume, 0.0, 1.0, 0.05, "pct", "amb"],
+		["LOOK SENSITIVITY", SaveManager.look_sensitivity, 0.5, 2.0, 0.05, "mul", "sens"],
+	]
+	for i in slider_specs.size():
+		var spec: Array = slider_specs[i]
+		var y := 58 + i * 62
+		var lbl := Label.new()
+		lbl.text = spec[0]
+		lbl.position = Vector2(24, y)
+		lbl.add_theme_font_size_override("font_size", 13)
+		_tab_settings.add_child(lbl)
+
+		var val_lbl := Label.new()
+		val_lbl.text = ("%d%%" % int(round(float(spec[1]) * 100.0))) if spec[5] == "pct" else ("%.2fx" % float(spec[1]))
+		val_lbl.position = Vector2(328, y)
+		val_lbl.size = Vector2(68, 20)
+		val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		val_lbl.add_theme_color_override("font_color", UITheme.COL_CYAN)
+		_tab_settings.add_child(val_lbl)
+
+		var s := HSlider.new()
+		s.min_value = float(spec[2])
+		s.max_value = float(spec[3])
+		s.step = float(spec[4])
+		s.value = float(spec[1])
+		s.position = Vector2(24, y + 24)
+		s.size = Vector2(370, 24)
+		var kind: String = spec[6]
+		var fmt: String = spec[5]
+		s.value_changed.connect(func(v: float) -> void:
+			val_lbl.text = ("%d%%" % int(round(v * 100.0))) if fmt == "pct" else ("%.2fx" % v)
+			var m := SaveManager.master_volume
+			var sx := SaveManager.sfx_volume
+			var am := SaveManager.ambient_volume
+			var se := SaveManager.look_sensitivity
+			match kind:
+				"master": m = v
+				"sfx": sx = v
+				"amb": am = v
+				"sens": se = v
+			SaveManager.update_settings(m, sx, am, se, SaveManager.graphics_quality)
+		)
+		_tab_settings.add_child(s)
+
+	var q_lbl := Label.new()
+	q_lbl.text = "GRAPHICS QUALITY PRESET (OPTIMIZATION TRADE-OFF)"
+	q_lbl.position = Vector2(24, 316)
+	q_lbl.add_theme_font_size_override("font_size", 13)
+	q_lbl.add_theme_color_override("font_color", Color(0.75, 0.88, 0.88))
+	_tab_settings.add_child(q_lbl)
+
+	var q_row := HBoxContainer.new()
+	q_row.position = Vector2(24, 344)
+	q_row.size = Vector2(370, 42)
+	q_row.add_theme_constant_override("separation", 8)
+	_tab_settings.add_child(q_row)
+
+	var q_info := Label.new()
+	q_info.position = Vector2(24, 396)
+	q_info.size = Vector2(375, 42)
+	q_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	q_info.add_theme_font_size_override("font_size", 12)
+	q_info.add_theme_color_override("font_color", Color(0.66, 0.82, 0.82))
+	_tab_settings.add_child(q_info)
+
+	for q_key in ["low", "medium", "high"]:
+		var qb := Button.new()
+		qb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		qb.text = q_key.to_upper()
+		qb.pressed.connect(func() -> void:
+			SaveManager.update_settings(
+				SaveManager.master_volume,
+				SaveManager.sfx_volume,
+				SaveManager.ambient_volume,
+				SaveManager.look_sensitivity,
+				q_key
+			)
+			_refresh_quality_buttons(q_info)
+		)
+		q_row.add_child(qb)
+		_quality_btns.append(qb)
+	_refresh_quality_buttons(q_info)
+
+
+func _refresh_quality_buttons(info_lbl: Label) -> void:
+	var keys: Array[String] = ["low", "medium", "high"]
+	for i in _quality_btns.size():
+		var active: bool = (keys[i] == SaveManager.graphics_quality)
+		UITheme.style_accent_button(
+			_quality_btns[i],
+			UITheme.COL_CYAN if active else UITheme.COL_BORDER,
+			Color(0.08, 0.20, 0.22) if active else Color(0.04, 0.07, 0.09)
+		)
+	match SaveManager.graphics_quality:
+		"low":
+			info_lbl.text = "LOW: Fastest FPS for older phones. Minimal particles & lower CCTV resolution."
+		"medium":
+			info_lbl.text = "MEDIUM: Balanced speed & atmosphere. Recommended default for WebGL2."
+		_:
+			info_lbl.text = "HIGH: Sharpest CCTV & full desktop Forward+ shadows/glow/fog (PC best)."
+
+
 func _switch_tab(tab_idx: int) -> void:
 	_active_tab = tab_idx as TabMode
 	_tab_briefing.visible = (_active_tab == TabMode.BRIEFING)
 	_tab_entities.visible = (_active_tab == TabMode.ENTITIES)
 	_tab_custom.visible = (_active_tab == TabMode.CUSTOM)
+	if _tab_settings:
+		_tab_settings.visible = (_active_tab == TabMode.SETTINGS)
 
 	for i in _tab_btns.size():
 		var active := (i == tab_idx)

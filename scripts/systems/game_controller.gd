@@ -42,8 +42,18 @@ var _btn_l_light: Button
 var _btn_r_door: Button
 var _btn_r_light: Button
 var _btn_vent: Button
+var _btn_gate: Button
 var _btn_fullscreen: Button
 var _vent_gate_closed: bool = false
+var _substation_faulted: bool = false
+var _substation_timer: float = 54.0
+var _substation_faults_triggered: int = 0
+var _threat_level: float = 0.0
+var _lures_followed: int = 0
+var _lures_ignored: int = 0
+var _vent_blocks: int = 0
+var _reboots_done: int = 0
+var _pause_quality_btn: Button
 var _overlay_panel: ColorRect
 var _overlay_title: Label
 var _overlay_subtitle: Label
@@ -94,22 +104,30 @@ func _ready() -> void:
 	EventBus.specimen_blocked.connect(func(id: String, side: String) -> void:
 		_blocks_count += 1
 		if side == "vent_gate":
+			_vent_blocks += 1
 			_show_comms("[VENT GATE LOCKED]: ENTITY-003 blocked between ducts and forced back!", 3.6, UITheme.COL_CYAN)
 		elif id == "entity_003":
+			_vent_blocks += 1
 			_show_comms("[VENT LOCKED]: ENTITY-003 repelled from Overhead Vent!", 3.2, UITheme.COL_CYAN)
 	)
 	EventBus.vent_gate_toggled.connect(func(gate_id: String, closed: bool) -> void:
 		if gate_id == "v2_v1":
 			_vent_gate_closed = closed
 			_add_noise(0.18)
+			if _btn_gate:
+				UITheme.style_accent_button(_btn_gate, UITheme.COL_CRIMSON if closed else UITheme.COL_AMBER, Color(0.16, 0.04, 0.05) if closed else Color(0.08, 0.06, 0.02))
+				_btn_gate.text = "[B] GATE SEALED" if closed else "[B] GATE OPEN"
 	)
 	EventBus.audio_lure_resolved.connect(func(cam_id: String, followed: bool) -> void:
 		if followed:
+			_lures_followed += 1
 			_show_comms("[AUDIO LURE // %s]: ENTITY-001 followed the lure!" % cam_id.replace("_", " "), 3.2, UITheme.COL_CYAN)
 		else:
+			_lures_ignored += 1
 			_show_comms("[AUDIO LURE // %s]: ENTITY-001 ignored the sound!" % cam_id.replace("_", " "), 3.2, UITheme.COL_AMBER)
 			AudioManager.play_sfx("distorted_listen", -7.0, 0.10)
 	)
+	EventBus.substation_reset_triggered.connect(_on_substation_reset)
 	EventBus.door_toggled.connect(func(side: String, closed: bool) -> void:
 		_add_noise(0.22)
 		_refresh_quick_button(side, closed)
@@ -166,6 +184,7 @@ func _process(delta: float) -> void:
 		else:
 			_hud_canvas.queue_redraw()
 	_sync_entity_behavior_states()
+	_update_threat_audio_and_substation(delta)
 
 	if is_blackout:
 		_blackout_timer -= delta
@@ -197,9 +216,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			if is_shift_running and _jumpscare_timer <= 0.0:
 				_toggle_pause()
 			return
-		if not get_tree().paused and is_shift_running and not is_blackout and event.keycode == KEY_B:
-			EventBus.vent_gate_toggled.emit("v2_v1", not _vent_gate_closed)
-			return
+		if not get_tree().paused and is_shift_running and not is_blackout:
+			if event.keycode == KEY_B:
+				EventBus.vent_gate_toggled.emit("v2_v1", not _vent_gate_closed)
+				return
+			if event.keycode == KEY_R and _substation_faulted and is_monitor_open and monitor_ui.selected_cam == "CAM_06":
+				EventBus.substation_reset_triggered.emit()
+				return
 	if get_tree().paused or not is_shift_running or is_blackout:
 		return
 	if event.is_action_pressed("toggle_monitor"):
@@ -426,6 +449,49 @@ func _sync_entity_behavior_states() -> void:
 			actor.set_behavior_state("patrol")
 
 
+func _update_threat_audio_and_substation(delta: float) -> void:
+	# 1. Compute live tension/threat level for heartbeat audio + pulsing border vignette
+	var target_threat := 0.0
+	if _power_pct < 25.0:
+		target_threat = maxf(target_threat, lerpf(0.35, 0.85, (25.0 - _power_pct) / 25.0))
+	if _substation_faulted:
+		target_threat = maxf(target_threat, 0.45)
+	for agent in _agents:
+		if agent.current_room in ["LEFT_DOOR", "RIGHT_DOOR", "OVERHEAD_VENT"]:
+			target_threat = 1.0
+			break
+		elif agent.current_room == "VENT_01":
+			target_threat = maxf(target_threat, 0.65)
+		elif agent.current_room in ["CAM_04", "CAM_05", "VENT_02"]:
+			target_threat = maxf(target_threat, 0.36)
+	_threat_level = lerpf(_threat_level, target_threat, minf(1.0, delta * 3.5))
+	AudioManager.set_threat_level(_threat_level)
+
+	# 2. CAM 06 Power Substation Surge Event (Night 2+ or Custom Night, max 2 surges/shift)
+	if not is_blackout and not _substation_faulted and _substation_faults_triggered < 2:
+		if SaveManager.is_custom_night or SaveManager.selected_night >= 2:
+			_substation_timer -= delta
+			if _substation_timer <= 0.0:
+				_substation_faulted = true
+				_substation_faults_triggered += 1
+				_substation_timer = randf_range(58.0, 74.0)
+				EventBus.substation_fault_changed.emit(true)
+				EventBus.substation_siphon_changed.emit(true)
+				AudioManager.play_sfx("hollow_static", -6.0, 0.08)
+				_show_comms("[ALERT // CAM 06]: Substation power surge! Open CAM 06 and press [R] REBOOT to stop drain!", 6.2, UITheme.COL_CRIMSON)
+
+
+func _on_substation_reset() -> void:
+	if not _substation_faulted:
+		return
+	_substation_faulted = false
+	_reboots_done += 1
+	power_system.current_power = minf(power_system.max_power, power_system.current_power + 4.0)
+	EventBus.substation_fault_changed.emit(false)
+	EventBus.substation_siphon_changed.emit(false)
+	_show_comms("[CAM 06 ONLINE]: Substation stabilized! +4% emergency reserve restored.", 4.0, UITheme.COL_CYAN)
+
+
 func _update_time_display() -> void:
 	var display := "12:00 AM" if current_hour == 0 else "%d:00 AM" % current_hour
 	_time_label.text = display
@@ -462,6 +528,10 @@ func _on_power_depleted() -> void:
 	is_blackout = true
 	is_monitor_open = false
 	_vent_gate_closed = false
+	_substation_faulted = false
+	EventBus.substation_fault_changed.emit(false)
+	EventBus.substation_siphon_changed.emit(false)
+	AudioManager.set_threat_level(0.75)
 	_monitor_toggle_btn.visible = false
 	_quick_controls_bar.visible = false
 	_power_label.text = "POWER: 0% [OFFLINE]"
@@ -586,7 +656,7 @@ func _complete_night() -> void:
 		_overlay_subtitle.text = "Backup generators held through the blackout threat. Prepare for increased specimen activity tomorrow night."
 		_retry_btn.text = "NEXT NIGHT (%d)" % (night + 1)
 
-	_overlay_stats.text = "GRADE:  %s     |     BATTERY:  %.0f%%     |     BLOCKED:  %d     |     NOISE ALERTS:  %d" % [grade, pwr, _blocks_count, _noise_alerts]
+	_overlay_stats.text = "GRADE: %s  |  BATT: %.0f%%  |  BLK: %d (VENT %d)  |  LURE: %d/%d  |  REBOOT: %d" % [grade, pwr, _blocks_count, _vent_blocks, _lures_followed, _lures_followed + _lures_ignored, _reboots_done]
 	_overlay_stats.add_theme_color_override("font_color", UITheme.COL_AMBER if grade in ["S", "S+"] else Color(0.75, 0.92, 0.90))
 	_reveal_overlay()
 
@@ -605,7 +675,7 @@ func _show_game_over() -> void:
 	_overlay_title.text = "CONTAINMENT BREACH"
 	_overlay_title.add_theme_color_override("font_color", Color(1.0, 0.30, 0.30))
 	_overlay_subtitle.text = "Terminated by %s.\n\n%s" % [_jumpscare_name, tip]
-	_overlay_stats.text = "TIME:  %s     |     BATTERY LEFT:  %.0f%%     |     BLOCKED:  %d     |     NOISE ALERTS:  %d" % [_time_label.text, power_system.current_power, _blocks_count, _noise_alerts]
+	_overlay_stats.text = "TIME: %s  |  BATT: %.0f%%  |  BLK: %d (VENT %d)  |  LURE: %d/%d  |  REBOOT: %d" % [_time_label.text, power_system.current_power, _blocks_count, _vent_blocks, _lures_followed, _lures_followed + _lures_ignored, _reboots_done]
 	_overlay_stats.add_theme_color_override("font_color", Color(0.92, 0.62, 0.62))
 	_retry_btn.text = "RETRY NIGHT"
 	_reveal_overlay()
@@ -679,8 +749,8 @@ func _build_hud_and_overlays() -> void:
 
 	_monitor_toggle_btn = Button.new()
 	_monitor_toggle_btn.theme = custom_theme
-	_monitor_toggle_btn.position = Vector2(410, 658)
-	_monitor_toggle_btn.size = Vector2(460, 44)
+	_monitor_toggle_btn.position = Vector2(390, 650)
+	_monitor_toggle_btn.size = Vector2(500, 54)
 	_monitor_toggle_btn.text = "[SPACE]  OPEN CCTV TERMINAL"
 	UITheme.style_accent_button(_monitor_toggle_btn, UITheme.COL_CYAN)
 	_monitor_toggle_btn.pressed.connect(_toggle_monitor)
@@ -694,8 +764,8 @@ func _build_hud_and_overlays() -> void:
 
 	_btn_l_door = Button.new()
 	_btn_l_door.text = "[Q] L-DOOR"
-	_btn_l_door.position = Vector2(18, 296)
-	_btn_l_door.size = Vector2(118, 44)
+	_btn_l_door.position = Vector2(18, 286)
+	_btn_l_door.size = Vector2(132, 52)
 	UITheme.style_accent_button(_btn_l_door, UITheme.COL_CYAN)
 	_btn_l_door.pressed.connect(func() -> void: office_cam.toggle_door("left"))
 	_quick_controls_bar.add_child(_btn_l_door)
@@ -703,34 +773,42 @@ func _build_hud_and_overlays() -> void:
 	_btn_l_light = Button.new()
 	_btn_l_light.text = "[F] L-UV"
 	_btn_l_light.position = Vector2(18, 348)
-	_btn_l_light.size = Vector2(118, 42)
+	_btn_l_light.size = Vector2(132, 50)
 	UITheme.style_accent_button(_btn_l_light, UITheme.COL_BORDER)
 	_btn_l_light.pressed.connect(func() -> void: office_cam.toggle_light("left"))
 	_quick_controls_bar.add_child(_btn_l_light)
 
 	_btn_r_door = Button.new()
 	_btn_r_door.text = "[E] R-DOOR"
-	_btn_r_door.position = Vector2(1144, 296)
-	_btn_r_door.size = Vector2(118, 44)
+	_btn_r_door.position = Vector2(1130, 286)
+	_btn_r_door.size = Vector2(132, 52)
 	UITheme.style_accent_button(_btn_r_door, UITheme.COL_CYAN)
 	_btn_r_door.pressed.connect(func() -> void: office_cam.toggle_door("right"))
 	_quick_controls_bar.add_child(_btn_r_door)
 
 	_btn_r_light = Button.new()
 	_btn_r_light.text = "[G] R-UV"
-	_btn_r_light.position = Vector2(1144, 348)
-	_btn_r_light.size = Vector2(118, 42)
+	_btn_r_light.position = Vector2(1130, 348)
+	_btn_r_light.size = Vector2(132, 50)
 	UITheme.style_accent_button(_btn_r_light, UITheme.COL_BORDER)
 	_btn_r_light.pressed.connect(func() -> void: office_cam.toggle_light("right"))
 	_quick_controls_bar.add_child(_btn_r_light)
 
 	_btn_vent = Button.new()
 	_btn_vent.text = "[V] VENT OPEN"
-	_btn_vent.position = Vector2(540, 18)
-	_btn_vent.size = Vector2(200, 38)
+	_btn_vent.position = Vector2(442, 18)
+	_btn_vent.size = Vector2(194, 42)
 	UITheme.style_accent_button(_btn_vent, UITheme.COL_CYAN)
 	_btn_vent.pressed.connect(func() -> void: office_cam.toggle_vent())
 	_quick_controls_bar.add_child(_btn_vent)
+
+	_btn_gate = Button.new()
+	_btn_gate.text = "[B] GATE OPEN"
+	_btn_gate.position = Vector2(646, 18)
+	_btn_gate.size = Vector2(194, 42)
+	UITheme.style_accent_button(_btn_gate, UITheme.COL_AMBER, Color(0.08, 0.06, 0.02))
+	_btn_gate.pressed.connect(func() -> void: EventBus.vent_gate_toggled.emit("v2_v1", not _vent_gate_closed))
+	_quick_controls_bar.add_child(_btn_gate)
 
 	_overlay_panel = ColorRect.new()
 	_overlay_panel.theme = custom_theme
@@ -803,14 +881,14 @@ func _build_hud_and_overlays() -> void:
 	ui_layer.add_child(_pause_panel)
 
 	var p_box := Panel.new()
-	p_box.position = Vector2(440, 210)
-	p_box.size = Vector2(400, 290)
+	p_box.position = Vector2(430, 155)
+	p_box.size = Vector2(420, 410)
 	_pause_panel.add_child(p_box)
 
 	var p_title := Label.new()
 	p_title.text = "SHIFT PAUSED  //  [ESC]"
-	p_title.position = Vector2(0, 26)
-	p_title.size = Vector2(400, 36)
+	p_title.position = Vector2(0, 22)
+	p_title.size = Vector2(420, 34)
 	p_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	p_title.add_theme_font_size_override("font_size", 22)
 	p_title.add_theme_color_override("font_color", UITheme.COL_CYAN)
@@ -818,26 +896,75 @@ func _build_hud_and_overlays() -> void:
 
 	var p_resume := Button.new()
 	p_resume.text = "RESUME SHIFT"
-	p_resume.position = Vector2(50, 88)
-	p_resume.size = Vector2(300, 46)
+	p_resume.position = Vector2(50, 72)
+	p_resume.size = Vector2(320, 44)
 	UITheme.style_accent_button(p_resume, UITheme.COL_CYAN)
 	p_resume.pressed.connect(_toggle_pause)
 	p_box.add_child(p_resume)
 
 	var p_restart := Button.new()
 	p_restart.text = "RESTART NIGHT"
-	p_restart.position = Vector2(50, 148)
-	p_restart.size = Vector2(300, 46)
+	p_restart.position = Vector2(50, 126)
+	p_restart.size = Vector2(320, 42)
 	p_restart.pressed.connect(func() -> void:
 		get_tree().paused = false
 		get_tree().reload_current_scene()
 	)
 	p_box.add_child(p_restart)
 
+	var p_vol_lbl := Label.new()
+	p_vol_lbl.text = "MASTER VOLUME: %d%%" % int(round(SaveManager.master_volume * 100.0))
+	p_vol_lbl.position = Vector2(50, 184)
+	p_vol_lbl.add_theme_font_size_override("font_size", 12)
+	p_box.add_child(p_vol_lbl)
+
+	var p_vol := HSlider.new()
+	p_vol.min_value = 0.0
+	p_vol.max_value = 1.0
+	p_vol.step = 0.05
+	p_vol.value = SaveManager.master_volume
+	p_vol.position = Vector2(50, 206)
+	p_vol.size = Vector2(320, 24)
+	p_vol.value_changed.connect(func(v: float) -> void:
+		p_vol_lbl.text = "MASTER VOLUME: %d%%" % int(round(v * 100.0))
+		SaveManager.update_settings(v, SaveManager.sfx_volume, SaveManager.ambient_volume, SaveManager.look_sensitivity, SaveManager.graphics_quality)
+	)
+	p_box.add_child(p_vol)
+
+	_pause_quality_btn = Button.new()
+	_pause_quality_btn.text = "QUALITY: %s (CLICK TO CYCLE)" % SaveManager.graphics_quality.to_upper()
+	_pause_quality_btn.position = Vector2(50, 244)
+	_pause_quality_btn.size = Vector2(320, 42)
+	UITheme.style_accent_button(_pause_quality_btn, UITheme.COL_AMBER, Color(0.10, 0.08, 0.03))
+	_pause_quality_btn.pressed.connect(func() -> void:
+		var next_q := SaveManager.cycle_graphics_quality()
+		_pause_quality_btn.text = "QUALITY: %s (CLICK TO CYCLE)" % next_q.to_upper()
+	)
+	p_box.add_child(_pause_quality_btn)
+
+	var p_sens_lbl := Label.new()
+	p_sens_lbl.text = "LOOK SENSITIVITY: %.2fx" % SaveManager.look_sensitivity
+	p_sens_lbl.position = Vector2(50, 298)
+	p_sens_lbl.add_theme_font_size_override("font_size", 12)
+	p_box.add_child(p_sens_lbl)
+
+	var p_sens := HSlider.new()
+	p_sens.min_value = 0.5
+	p_sens.max_value = 2.0
+	p_sens.step = 0.05
+	p_sens.value = SaveManager.look_sensitivity
+	p_sens.position = Vector2(50, 320)
+	p_sens.size = Vector2(320, 22)
+	p_sens.value_changed.connect(func(v: float) -> void:
+		p_sens_lbl.text = "LOOK SENSITIVITY: %.2fx" % v
+		SaveManager.update_settings(SaveManager.master_volume, SaveManager.sfx_volume, SaveManager.ambient_volume, v, SaveManager.graphics_quality)
+	)
+	p_box.add_child(p_sens)
+
 	var p_menu := Button.new()
 	p_menu.text = "RETURN TO TERMINAL"
-	p_menu.position = Vector2(50, 208)
-	p_menu.size = Vector2(300, 46)
+	p_menu.position = Vector2(50, 354)
+	p_menu.size = Vector2(320, 42)
 	UITheme.style_accent_button(p_menu, UITheme.COL_CRIMSON)
 	p_menu.pressed.connect(func() -> void:
 		get_tree().paused = false
@@ -881,3 +1008,9 @@ func _draw_hud_graphics() -> void:
 	var shift_prog := clampf((float(current_hour) + hour_timer / SECONDS_PER_HOUR) / 6.0, 0.0, 1.0)
 	_hud_canvas.draw_rect(Rect2(1062, 78, 192, 5), Color(0.06, 0.10, 0.12))
 	_hud_canvas.draw_rect(Rect2(1062, 78, 192.0 * shift_prog, 5), UITheme.COL_CYAN)
+
+	# 4. Pulsing Crimson Threat Border when an Entity is near, vent breached, or power low
+	if _threat_level > 0.35 and is_shift_running:
+		var pulse := (0.55 + 0.45 * sin(t_ms * 1.4)) * ((_threat_level - 0.35) / 0.65)
+		var tc := Color(0.95, 0.12, 0.16, clampf(pulse * 0.55, 0.0, 0.62))
+		_hud_canvas.draw_rect(Rect2(0, 0, 1280, 720), tc, false, 18.0)

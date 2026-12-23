@@ -32,6 +32,8 @@ var _entity_spots: Dictionary = {} # room_id -> Transform3D
 var _room_lights: Dictionary = {}  # room_id -> OmniLight3D
 var _room_nodes: Dictionary = {}   # room_id -> Node3D
 var _office_root: Node3D
+var _world_env: Environment
+var _substation_faulted: bool = false
 var _is_web: bool = false
 
 var left_door_closed: bool = false
@@ -69,6 +71,9 @@ func _ready() -> void:
 	EventBus.vent_gate_toggled.connect(_on_vent_gate_toggled)
 	EventBus.light_toggled.connect(_on_light_toggled)
 	EventBus.power_depleted.connect(_on_power_depleted)
+	EventBus.substation_fault_changed.connect(func(faulted: bool) -> void: _substation_faulted = faulted)
+	EventBus.settings_changed.connect(func() -> void: apply_quality_preset(SaveManager.graphics_quality))
+	apply_quality_preset(SaveManager.graphics_quality)
 
 
 func _process(delta: float) -> void:
@@ -126,6 +131,34 @@ func _process(delta: float) -> void:
 			emergency_light.light_energy = maxf(0.0, sin(_emergency_time * 6.5)) * 2.6
 		else:
 			emergency_light.light_energy = 0.25 + sin(_emergency_time * 1.8) * 0.12
+	if _substation_faulted and _room_lights.has("CAM_06"):
+		var sl: OmniLight3D = _room_lights["CAM_06"]
+		var flash := 0.55 if sin(_emergency_time * 9.0) > 0.0 else 4.2
+		sl.light_color = Color(1.0, 0.25, 0.16)
+		sl.light_energy = flash
+	elif _room_lights.has("CAM_06") and _hollow_room != "CAM_06":
+		var sl_ok: OmniLight3D = _room_lights["CAM_06"]
+		sl_ok.light_color = Color(1.0, 0.82, 0.22)
+		sl_ok.light_energy = 3.2
+
+
+func apply_quality_preset(preset: String) -> void:
+	var allow_shadows := (preset == "high" and not _is_web) or (preset == "medium" and not _is_web)
+	var allow_glow := (preset == "high" and not _is_web)
+	if office_lamp:
+		office_lamp.shadow_enabled = allow_shadows
+	if left_light:
+		left_light.shadow_enabled = (preset == "high" and not _is_web)
+	if right_light:
+		right_light.shadow_enabled = (preset == "high" and not _is_web)
+	for r_id: String in _room_lights.keys():
+		(_room_lights[r_id] as OmniLight3D).shadow_enabled = (preset == "high" and not _is_web)
+	if _world_env:
+		_world_env.glow_enabled = allow_glow
+		var is_fwd := RenderingServer.get_current_rendering_method() == "forward_plus"
+		if is_fwd:
+			_world_env.ssao_enabled = (preset != "low")
+			_world_env.volumetric_fog_enabled = (preset == "high")
 
 
 func get_camera_transform(cam_id: String) -> Transform3D:
@@ -262,6 +295,7 @@ func _build_world_environment() -> void:
 		env.fog_light_color = Color(0.025, 0.042, 0.052)
 		env.fog_density = 0.038
 
+	_world_env = env
 	env_node.environment = env
 	add_child(env_node)
 

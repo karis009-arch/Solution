@@ -159,7 +159,12 @@ func _process(delta: float) -> void:
 
 	if _shadow_smoke:
 		_shadow_smoke.emitting = true
-		var want_amt := (14 if _is_web else 42) if (anim_state == "jumpscare" or anim_state == "glitch") else (8 if _is_web else 24)
+		var q := SaveManager.graphics_quality
+		var want_amt := 6 if q == "low" else (10 if q == "medium" else 20)
+		if anim_state == "jumpscare" or anim_state == "glitch":
+			want_amt = int(want_amt * 1.6)
+		if _is_web:
+			want_amt = mini(want_amt, 14)
 		if _shadow_smoke.amount != want_amt:
 			_shadow_smoke.amount = want_amt
 		if anim_state == "jumpscare" or anim_state == "glitch":

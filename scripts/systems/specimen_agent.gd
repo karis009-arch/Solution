@@ -157,6 +157,23 @@ func _retreat_to_previous_room(blocked_room: String) -> void:
 func _choose_next_room() -> String:
 	if data.route_rooms.is_empty():
 		return current_room
+	# Occasional dynamic side-branching across the 12-camera facility so patrol routes stay fresh!
+	if state == State.PATROL and randf() < 0.24:
+		if data.specimen_id == "entity_001" and current_room == "CAM_02":
+			return "CAM_06"
+		elif data.specimen_id == "entity_002" and current_room == "CAM_09":
+			return "CAM_10"
+		elif data.specimen_id == "entity_003" and current_room == "CAM_10":
+			return "CAM_03"
+	# Recover cleanly back onto the primary route after a side detour
+	if current_room == "CAM_06" and data.specimen_id == "entity_001":
+		return "CAM_02"
+	if current_room == "CAM_10" and data.specimen_id == "entity_002":
+		return "CAM_03"
+	if current_room == "CAM_03" and data.specimen_id == "entity_003":
+		return "CAM_05"
+	if current_room == "CAM_05" and data.specimen_id == "entity_003":
+		return "VENT_02"
 	var idx := data.route_rooms.find(current_room)
 	if idx == -1:
 		_route_index = 0

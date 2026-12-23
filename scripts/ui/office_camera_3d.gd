@@ -22,6 +22,10 @@ var _right_light_on: bool = false
 var _shake: float = 0.0
 var _time: float = 0.0
 var _base_pos := Vector3(0.0, 1.48, 0.55)
+var _using_touch: bool = false
+var _touch_idx: int = -1
+var _touch_drag_dist: float = 0.0
+var _target_pitch_touch: float = -4.0
 
 
 func _ready() -> void:
@@ -76,25 +80,50 @@ func _process(delta: float) -> void:
 
 
 func _handle_look(delta: float) -> void:
+	var sens := SaveManager.look_sensitivity
 	var dir := Input.get_axis("pan_right", "pan_left") # A/Left turns +yaw (left), D/Right turns -yaw (right)
 	var vp := get_viewport()
 	var vp_size := vp.get_visible_rect().size
 	var mouse := vp.get_mouse_position()
 
-	if mouse.x < 210.0:
-		dir += (210.0 - mouse.x) / 210.0
-	elif mouse.x > vp_size.x - 210.0:
-		dir -= (mouse.x - (vp_size.x - 210.0)) / 210.0
+	if not _using_touch:
+		if mouse.x < 210.0:
+			dir += (210.0 - mouse.x) / 210.0
+		elif mouse.x > vp_size.x - 210.0:
+			dir -= (mouse.x - (vp_size.x - 210.0)) / 210.0
+		var norm_y: float = mouse.y / maxf(1.0, vp_size.y)
+		var target_pitch := lerpf(MAX_PITCH_UP, MAX_PITCH_DOWN, clampf(norm_y, 0.0, 1.0))
+		pitch_deg = lerpf(pitch_deg, target_pitch, minf(1.0, delta * 7.0))
+	else:
+		pitch_deg = lerpf(pitch_deg, _target_pitch_touch, minf(1.0, delta * 10.0))
 
-	yaw_deg = clampf(yaw_deg + clampf(dir, -1.2, 1.2) * YAW_SPEED * delta, -MAX_YAW_DEG, MAX_YAW_DEG)
-	var norm_y: float = mouse.y / maxf(1.0, vp_size.y)
-	# Looking near top edge tilts pitch upward (+34 deg) to inspect the Overhead Ceiling Vent!
-	var target_pitch := lerpf(MAX_PITCH_UP, MAX_PITCH_DOWN, clampf(norm_y, 0.0, 1.0))
-	pitch_deg = lerpf(pitch_deg, target_pitch, minf(1.0, delta * 7.0))
+	yaw_deg = clampf(yaw_deg + clampf(dir, -1.2, 1.2) * YAW_SPEED * sens * delta, -MAX_YAW_DEG, MAX_YAW_DEG)
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if power_out or monitor_open or is_jumpscaring:
+		return
+
+	if event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		_using_touch = true
+		if st.pressed and _touch_idx == -1:
+			_touch_idx = st.index
+			_touch_drag_dist = 0.0
+		elif not st.pressed and st.index == _touch_idx:
+			if _touch_drag_dist < 14.0:
+				_raycast_button(st.position)
+			_touch_idx = -1
+		return
+	elif event is InputEventScreenDrag:
+		var sd := event as InputEventScreenDrag
+		_using_touch = true
+		if sd.index == _touch_idx:
+			var sens := SaveManager.look_sensitivity
+			_touch_drag_dist += sd.relative.length()
+			# Swipe left -> look right (-yaw), swipe down -> look up (+pitch to check ceiling vent)
+			yaw_deg = clampf(yaw_deg - sd.relative.x * 0.22 * sens, -MAX_YAW_DEG, MAX_YAW_DEG)
+			_target_pitch_touch = clampf(_target_pitch_touch + sd.relative.y * 0.16 * sens, MAX_PITCH_DOWN, MAX_PITCH_UP)
 		return
 
 	if event.is_action_pressed("toggle_left_door"):
