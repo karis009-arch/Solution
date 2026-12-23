@@ -6,6 +6,8 @@ extends Node3D
 var left_door_mesh: MeshInstance3D
 var right_door_mesh: MeshInstance3D
 var vent_hatch_mesh: MeshInstance3D
+var _vent_gate_v2_mesh: MeshInstance3D
+var _vent_gate_v1_mesh: MeshInstance3D
 var left_light: SpotLight3D
 var right_light: SpotLight3D
 var office_lamp: SpotLight3D
@@ -35,6 +37,7 @@ var _is_web: bool = false
 var left_door_closed: bool = false
 var right_door_closed: bool = false
 var vent_sealed: bool = false
+var vent_gate_closed: bool = false
 var left_light_on: bool = false
 var right_light_on: bool = false
 var power_out: bool = false
@@ -42,6 +45,7 @@ var power_out: bool = false
 var _left_door_anim: float = 0.0
 var _right_door_anim: float = 0.0
 var _vent_anim: float = 0.0
+var _vent_gate_anim: float = 0.0
 var _hollow_room: String = ""
 
 var _mat_steel: StandardMaterial3D
@@ -62,6 +66,7 @@ func _ready() -> void:
 
 	EventBus.door_toggled.connect(_on_door_toggled)
 	EventBus.vent_toggled.connect(_on_vent_toggled)
+	EventBus.vent_gate_toggled.connect(_on_vent_gate_toggled)
 	EventBus.light_toggled.connect(_on_light_toggled)
 	EventBus.power_depleted.connect(_on_power_depleted)
 
@@ -70,6 +75,7 @@ func _process(delta: float) -> void:
 	_left_door_anim = move_toward(_left_door_anim, 1.0 if left_door_closed else 0.0, delta * 8.5)
 	_right_door_anim = move_toward(_right_door_anim, 1.0 if right_door_closed else 0.0, delta * 8.5)
 	_vent_anim = move_toward(_vent_anim, 1.0 if vent_sealed else 0.0, delta * 9.0)
+	_vent_gate_anim = move_toward(_vent_gate_anim, 1.0 if vent_gate_closed else 0.0, delta * 8.0)
 
 	# Weighted hydraulic slam easing (fast drop, firm stop)
 	if left_door_mesh:
@@ -81,6 +87,11 @@ func _process(delta: float) -> void:
 	if vent_hatch_mesh:
 		var v_eased := 1.0 - pow(1.0 - _vent_anim, 2.2)
 		vent_hatch_mesh.position.z = lerpf(-2.85, -1.55, v_eased)
+	var g_eased := 1.0 - pow(1.0 - _vent_gate_anim, 2.2)
+	if _vent_gate_v2_mesh:
+		_vent_gate_v2_mesh.position.y = lerpf(2.85, 0.95, g_eased)
+	if _vent_gate_v1_mesh:
+		_vent_gate_v1_mesh.position.y = lerpf(2.85, 0.95, g_eased)
 
 	if left_light:
 		var flicker := 1.0 if randf() > 0.07 else 0.55
@@ -161,6 +172,11 @@ func _on_vent_toggled(closed: bool) -> void:
 	_update_btn_color(_vent_btn_mesh, Color(0.9, 0.15, 0.15) if closed else Color(0.25, 0.72, 0.88))
 
 
+func _on_vent_gate_toggled(gate_id: String, closed: bool) -> void:
+	if gate_id == "v2_v1":
+		vent_gate_closed = closed
+
+
 func _on_light_toggled(side: String, is_on: bool) -> void:
 	if side == "left":
 		left_light_on = is_on
@@ -175,6 +191,7 @@ func _on_power_depleted() -> void:
 	left_door_closed = false
 	right_door_closed = false
 	vent_sealed = false
+	vent_gate_closed = false
 	left_light_on = false
 	right_light_on = false
 	if office_lamp:
@@ -485,6 +502,65 @@ func _build_cameras_and_rooms() -> void:
 		_box_mesh(sub_root, Vector3(1.4, 1.9, 1.4), Vector3(sx, 0.95, -1.6), _mat_steel)
 		_cyl_mesh(sub_root, 0.42, 1.4, Vector3(sx, 2.5, -1.6), _mat_copper)
 	_entity_spots["CAM_06"] = _entity_look_xform(Vector3(0.0, 0.0, -42.2), Vector3(-3.4, 0.0, -38.6))
+
+	# 7. CAM_07: Deep Containment Vault (0, 0, -64) — Farthest Spawn Room (fits all 3 entities!)
+	_build_room_shell("CAM_07", Vector3(0, 0, -64), Vector3(10.5, 4.4, 9.0), Color(0.55, 0.76, 1.0), Vector3(0.0, 3.4, 3.9))
+	var vault_root := get_node("Room_CAM_07")
+	for px in [-3.4, 3.4]:
+		_box_mesh(vault_root, Vector3(1.0, 4.4, 1.0), Vector3(px, 2.2, -3.2), _mat_steel)
+		_box_mesh(vault_root, Vector3(1.15, 0.22, 1.15), Vector3(px, 0.11, -3.2), _mat_hazard)
+	_box_mesh(vault_root, Vector3(5.6, 0.28, 0.5), Vector3(0.0, 3.7, -4.1), _mat_hazard)
+	_entity_spots["CAM_07"] = _entity_look_xform(Vector3(-0.9, 0.0, -64.8), Vector3(0.0, 0.0, -60.1))
+
+	# 8. CAM_08: West Quarantine Wing (-20, 0, -64)
+	_build_room_shell("CAM_08", Vector3(-20, 0, -64), Vector3(7.5, 3.8, 8.5), Color(0.30, 0.92, 0.78), Vector3(-2.9, 3.1, 3.4))
+	var q_root := get_node("Room_CAM_08")
+	var q_glass := _emissive_mat(Color(0.20, 0.78, 0.68), 0.6)
+	for i in 2:
+		_box_mesh(q_root, Vector3(0.18, 2.8, 2.8), Vector3(-1.4 + i * 2.8, 1.4, -1.2), _mat_glass)
+		_box_mesh(q_root, Vector3(0.9, 0.18, 2.0), Vector3(-1.4 + i * 2.8, 0.85, -1.2), q_glass)
+	_entity_spots["CAM_08"] = _entity_look_xform(Vector3(-20.0, 0.0, -64.5), Vector3(-22.9, 0.0, -60.6))
+
+	# 9. CAM_09: East Reactor Bay (20, 0, -64)
+	_build_room_shell("CAM_09", Vector3(20, 0, -64), Vector3(8.5, 4.2, 8.5), Color(1.0, 0.50, 0.24), Vector3(3.3, 3.3, 3.4))
+	var rx_root := get_node("Room_CAM_09")
+	_cyl_mesh(rx_root, 1.15, 3.8, Vector3(0.0, 1.9, -2.0), _mat_copper)
+	_cyl_mesh(rx_root, 1.38, 0.24, Vector3(0.0, 1.1, -2.0), _emissive_mat(Color(1.0, 0.42, 0.16), 2.2))
+	_cyl_mesh(rx_root, 1.38, 0.24, Vector3(0.0, 2.5, -2.0), _emissive_mat(Color(1.0, 0.42, 0.16), 2.2))
+	_entity_spots["CAM_09"] = _entity_look_xform(Vector3(20.0, 0.0, -63.0), Vector3(23.3, 0.0, -60.6))
+
+	# 10. CAM_10: Upper Duct Relay (38, 0, -42)
+	_build_room_shell("CAM_10", Vector3(38, 0, -42), Vector3(6.8, 3.8, 8.2), Color(0.96, 0.76, 0.30), Vector3(2.6, 3.0, 3.4))
+	var dr_root := get_node("Room_CAM_10")
+	for dx in [-1.8, 1.8]:
+		var dpipe := _cyl_mesh(dr_root, 0.36, 7.6, Vector3(dx, 2.8, 0.0), _mat_steel)
+		dpipe.rotation.x = PI * 0.5
+	_box_mesh(dr_root, Vector3(2.2, 1.4, 0.25), Vector3(0.0, 2.5, -3.9), _mat_hazard)
+	_entity_spots["CAM_10"] = _entity_look_xform(Vector3(38.0, 0.0, -42.5), Vector3(40.6, 0.0, -38.6))
+
+	# 11. VENT_02: Outer Vent Duct (-38, 0, -24) — connects CAM_10 / CAM_05 -> Gate V2-V1 -> VENT_01
+	_build_vent_duct("VENT_02", Vector3(-38, 0, -24), Color(0.96, 0.65, 0.28), true)
+	# 12. VENT_01: Mid Vent Junction (-38, 0, -42) — connects Gate V2-V1 -> VENT_01 -> OVERHEAD_VENT
+	_build_vent_duct("VENT_01", Vector3(-38, 0, -42), Color(0.98, 0.45, 0.24), false)
+
+
+func _build_vent_duct(room_id: String, center: Vector3, light_col: Color, is_outer: bool) -> void:
+	_build_room_shell(room_id, center, Vector3(3.2, 2.4, 8.6), light_col, Vector3(0.0, 1.35, 3.85))
+	var root := get_node("Room_%s" % room_id)
+	# Industrial duct ribs & hazard strip framing the inter-vent bulkhead gate
+	for rz in [-3.0, -1.0, 1.0, 3.0]:
+		_box_mesh(root, Vector3(3.15, 0.14, 0.18), Vector3(0.0, 2.30, rz), _mat_steel)
+		_box_mesh(root, Vector3(0.14, 2.35, 0.18), Vector3(-1.50, 1.2, rz), _mat_steel)
+		_box_mesh(root, Vector3(0.14, 2.35, 0.18), Vector3(1.50, 1.2, rz), _mat_steel)
+	_box_mesh(root, Vector3(3.1, 0.22, 0.22), Vector3(0.0, 2.25, -3.55), _mat_hazard)
+
+	# Animated steel damper bulkhead (slides down when Vent Gate V2↔V1 is sealed!)
+	var gate := _box_mesh(root, Vector3(2.96, 2.15, 0.16), Vector3(0.0, 2.85, -3.55), _mat_steel)
+	if is_outer:
+		_vent_gate_v2_mesh = gate
+	else:
+		_vent_gate_v1_mesh = gate
+	_entity_spots[room_id] = _entity_look_xform(center + Vector3(0.0, 0.0, -1.2), center + Vector3(0.0, 0.0, 3.85))
 
 
 func _build_room_shell(room_id: String, center: Vector3, sz: Vector3, light_col: Color, cam_local: Vector3) -> void:

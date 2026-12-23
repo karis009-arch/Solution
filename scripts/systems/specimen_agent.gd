@@ -14,7 +14,8 @@ enum State {
 
 @export var data: SpecimenData
 
-var current_room: String = "CAM_01"
+var current_room: String = "CAM_07"
+var _prev_room: String = "CAM_07"
 var state: State = State.PATROL
 var ai_level: int = 3
 var current_hour: int = 0
@@ -27,6 +28,7 @@ var _chase_timer: float = 0.0
 var _noise_level: float = 0.0
 
 var _door_states: Dictionary = {"left": false, "right": false, "vent": false}
+var _vent_gate_closed: bool = false
 var _watched_camera: String = ""
 var _is_monitor_open: bool = false
 
@@ -34,6 +36,7 @@ var _is_monitor_open: bool = false
 func setup(profile: SpecimenData, night_number: int, override_ai: int = -1) -> void:
 	data = profile
 	current_room = data.start_room
+	_prev_room = data.start_room
 	state = State.PATROL
 	_route_index = 0
 	if override_ai >= 0:
@@ -47,6 +50,10 @@ func setup(profile: SpecimenData, night_number: int, override_ai: int = -1) -> v
 func _ready() -> void:
 	EventBus.door_toggled.connect(func(side: String, closed: bool) -> void: _door_states[side] = closed)
 	EventBus.vent_toggled.connect(func(closed: bool) -> void: _door_states["vent"] = closed)
+	EventBus.vent_gate_toggled.connect(func(gate_id: String, closed: bool) -> void:
+		if gate_id == "v2_v1":
+			_vent_gate_closed = closed
+	)
 	EventBus.camera_switched.connect(func(cam_id: String) -> void: _watched_camera = cam_id)
 	EventBus.monitor_toggled.connect(func(is_open: bool) -> void: _is_monitor_open = is_open)
 	EventBus.noise_level_changed.connect(_on_noise_changed)
@@ -108,13 +115,43 @@ func _attempt_movement_opportunity(is_chasing: bool) -> void:
 	if next_room == current_room or next_room.is_empty():
 		return
 
+	# Check sealed duct bulkhead between VENT_02 and VENT_01, or sealed ceiling hatch between VENT_01 and OVERHEAD_VENT.
+	if _is_vent_transition_blocked(current_room, next_room):
+		var gate_key := "vent_gate" if (current_room == "VENT_02" and next_room == "VENT_01") else "vent"
+		EventBus.specimen_blocked.emit(data.specimen_id, gate_key)
+		_retreat_to_previous_room(next_room)
+		return
+
 	var prev := current_room
+	_prev_room = prev
 	current_room = next_room
 	EventBus.specimen_moved.emit(data.specimen_id, prev, current_room, data.silent_camo)
 
 	if current_room == "LEFT_DOOR" or current_room == "RIGHT_DOOR" or current_room == "OVERHEAD_VENT":
 		state = State.AT_ENTRY
 		_entry_timer = data.door_patience
+
+
+func _is_vent_transition_blocked(from_room: String, to_room: String) -> bool:
+	if from_room == "VENT_02" and to_room == "VENT_01" and _vent_gate_closed:
+		return true
+	if from_room == "VENT_01" and to_room == "OVERHEAD_VENT" and bool(_door_states.get("vent", false)):
+		return true
+	return false
+
+
+func _retreat_to_previous_room(blocked_room: String) -> void:
+	# Retreat back to the exact previous room the entity came from (never forward into the sealed duct).
+	var from_room := current_room
+	var target := _prev_room
+	if target.is_empty() or target == from_room or target == blocked_room:
+		var idx := maxi(0, data.route_rooms.find(from_room) - 1)
+		target = data.route_rooms[idx] if not data.route_rooms.is_empty() else from_room
+	current_room = target
+	_route_index = maxi(0, data.route_rooms.find(current_room))
+	state = State.PATROL
+	_move_timer = data.move_interval * 1.35
+	EventBus.specimen_moved.emit(data.specimen_id, from_room, current_room, data.silent_camo)
 
 
 func _choose_next_room() -> String:
@@ -148,10 +185,14 @@ func _resolve_entry_check() -> void:
 
 func _retreat_from_entry() -> void:
 	state = State.PATROL
-	var fallback_idx := maxi(0, data.route_rooms.size() - 3)
 	var prev := current_room
-	current_room = data.route_rooms[fallback_idx]
-	_route_index = fallback_idx
+	if current_room == "OVERHEAD_VENT" and not _prev_room.is_empty() and _prev_room != current_room:
+		current_room = _prev_room
+		_route_index = maxi(0, data.route_rooms.find(current_room))
+	else:
+		var fallback_idx := maxi(0, data.route_rooms.size() - 3)
+		current_room = data.route_rooms[fallback_idx]
+		_route_index = fallback_idx
 	_move_timer = data.move_interval * 1.25
 	EventBus.specimen_moved.emit(data.specimen_id, prev, current_room, data.silent_camo)
 
@@ -176,6 +217,7 @@ func _on_audio_lure(cam_id: String) -> void:
 		var facility := get_parent().get_node_or_null("FacilityMap") as FacilityMap
 		if facility and facility.are_adjacent(current_room, cam_id) and cam_id != "LEFT_DOOR":
 			var prev := current_room
+			_prev_room = prev
 			current_room = cam_id
 			_route_index = maxi(0, data.route_rooms.find(cam_id))
 			state = State.PATROL
@@ -202,3 +244,4 @@ func _on_power_depleted() -> void:
 	_door_states["left"] = false
 	_door_states["right"] = false
 	_door_states["vent"] = false
+	_vent_gate_closed = false

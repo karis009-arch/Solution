@@ -31,6 +31,9 @@ func _connect_signals() -> void:
 	EventBus.vent_toggled.connect(func(is_closed: bool) -> void:
 		play_sfx("door_close" if is_closed else "door_open", -5.0, 0.12)
 	)
+	EventBus.vent_gate_toggled.connect(func(_gate_id: String, is_closed: bool) -> void:
+		play_sfx("door_close" if is_closed else "door_open", -4.5, 0.16)
+	)
 	EventBus.cctv_flash_triggered.connect(func(_cam_id: String) -> void:
 		play_sfx("uv_flash", -2.0)
 	)
@@ -61,7 +64,7 @@ func _connect_signals() -> void:
 			if to_room == "RIGHT_DOOR":
 				play_sfx("hollow_static", -14.0, 0.12)
 			return
-		var near := to_room in ["CAM_04", "CAM_05", "LEFT_DOOR", "RIGHT_DOOR", "OVERHEAD_VENT"]
+		var near := to_room in ["CAM_04", "CAM_05", "VENT_01", "VENT_02", "LEFT_DOOR", "RIGHT_DOOR", "OVERHEAD_VENT"]
 		if id == "entity_001":
 			if to_room == "LEFT_DOOR":
 				play_sfx("distorted_sprint", -3.0, 0.10)

@@ -42,6 +42,8 @@ var _btn_l_light: Button
 var _btn_r_door: Button
 var _btn_r_light: Button
 var _btn_vent: Button
+var _btn_fullscreen: Button
+var _vent_gate_closed: bool = false
 var _overlay_panel: ColorRect
 var _overlay_title: Label
 var _overlay_subtitle: Label
@@ -86,11 +88,20 @@ func _ready() -> void:
 		_sync_entity_states()
 		if to_room == "OVERHEAD_VENT":
 			_show_comms("[SENSOR // CEILING]: Metallic scraping detected in the Overhead Vent! Press [V] to seal!", 5.0, UITheme.COL_AMBER)
+		elif to_room == "VENT_02" or to_room == "VENT_01":
+			_show_comms("[SENSOR // DUCTS]: Movement inside %s! Toggle Vent Gate [B] on CCTV to block & push back!" % to_room.replace("_", " "), 4.5, UITheme.COL_AMBER)
 	)
-	EventBus.specimen_blocked.connect(func(id: String, _side: String) -> void:
+	EventBus.specimen_blocked.connect(func(id: String, side: String) -> void:
 		_blocks_count += 1
-		if id == "entity_003":
+		if side == "vent_gate":
+			_show_comms("[VENT GATE LOCKED]: ENTITY-003 blocked between ducts and forced back!", 3.6, UITheme.COL_CYAN)
+		elif id == "entity_003":
 			_show_comms("[VENT LOCKED]: ENTITY-003 repelled from Overhead Vent!", 3.2, UITheme.COL_CYAN)
+	)
+	EventBus.vent_gate_toggled.connect(func(gate_id: String, closed: bool) -> void:
+		if gate_id == "v2_v1":
+			_vent_gate_closed = closed
+			_add_noise(0.18)
 	)
 	EventBus.door_toggled.connect(func(side: String, closed: bool) -> void:
 		_add_noise(0.22)
@@ -171,14 +182,27 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
-		if is_shift_running and _jumpscare_timer <= 0.0:
-			_toggle_pause()
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_F11:
+			_on_toggle_fullscreen()
+			return
+		if event.keycode == KEY_ESCAPE:
+			if is_shift_running and _jumpscare_timer <= 0.0:
+				_toggle_pause()
+			return
+		if not get_tree().paused and is_shift_running and not is_blackout and event.keycode == KEY_B:
+			EventBus.vent_gate_toggled.emit("v2_v1", not _vent_gate_closed)
 			return
 	if get_tree().paused or not is_shift_running or is_blackout:
 		return
 	if event.is_action_pressed("toggle_monitor"):
 		_toggle_monitor()
+
+
+func _on_toggle_fullscreen() -> void:
+	var is_full := UITheme.toggle_fullscreen()
+	if _btn_fullscreen:
+		_btn_fullscreen.text = "EXIT FULL [F11]" if is_full else "FULLSCREEN [F11]"
 
 
 func _toggle_pause() -> void:
@@ -250,16 +274,20 @@ func _spawn_specimens() -> void:
 	var patience_deltas := [1.2, 0.6, 0.0, -0.3, -0.5]
 	var p_delta: float = 0.0 if custom else float(patience_deltas[clampi(night - 1, 0, 4)])
 
+	# Compute the farthest room(s) from the player's office via BFS so every entity spawns there!
+	var farthest := facility_map.get_farthest_rooms()
+	var spawn_room: String = farthest[0] if not farthest.is_empty() else "CAM_07"
+
 	# ENTITY-001: THE DISTORTED — slow patrol, fast chase via Sound Detection (West Door)
 	var e001 := SpecimenData.new()
 	e001.specimen_id = "entity_001"
 	e001.codename = "ENTITY-001: THE DISTORTED"
-	e001.start_room = "CAM_01"
+	e001.start_room = spawn_room
 	e001.preferred_entry = "left"
-	e001.route_rooms = PackedStringArray(["CAM_01", "CAM_02", "CAM_04", "LEFT_DOOR"])
+	e001.route_rooms = PackedStringArray(["CAM_07", "CAM_08", "CAM_02", "CAM_04", "LEFT_DOOR"])
 	e001.base_ai_by_night = [4, 7, 10, 13, 16]
-	e001.move_interval = 6.2
-	e001.chase_move_interval = 2.10
+	e001.move_interval = 5.4
+	e001.chase_move_interval = 1.90
 	e001.door_patience = maxf(3.2, 4.2 + p_delta)
 	e001.eye_color = Color(0.55, 0.85, 1.0)
 	e001.detects_sound = true
@@ -268,24 +296,24 @@ func _spawn_specimens() -> void:
 	var e002 := SpecimenData.new()
 	e002.specimen_id = "entity_002"
 	e002.codename = "ENTITY-002: THE HOLLOW"
-	e002.start_room = "CAM_01"
+	e002.start_room = spawn_room
 	e002.preferred_entry = "right"
-	e002.route_rooms = PackedStringArray(["CAM_01", "CAM_03", "CAM_05", "RIGHT_DOOR"])
+	e002.route_rooms = PackedStringArray(["CAM_07", "CAM_09", "CAM_01", "CAM_03", "CAM_05", "RIGHT_DOOR"])
 	e002.base_ai_by_night = [2, 5, 9, 12, 15]
-	e002.move_interval = 4.9
+	e002.move_interval = 4.4
 	e002.door_patience = maxf(3.2, 4.4 + p_delta)
 	e002.eye_color = Color(0.62, 0.90, 1.0)
 	e002.silent_camo = true
 
-	# ENTITY-003: THE MUTANT — fast multi-armed climber, ambushes from OVERHEAD_VENT
+	# ENTITY-003: THE MUTANT — fast multi-armed climber, crawls through VENT_02 -> VENT_01 -> OVERHEAD_VENT
 	var e003 := SpecimenData.new()
 	e003.specimen_id = "entity_003"
 	e003.codename = "ENTITY-003: THE MUTANT"
-	e003.start_room = "CAM_02"
+	e003.start_room = spawn_room
 	e003.preferred_entry = "vent"
-	e003.route_rooms = PackedStringArray(["CAM_02", "CAM_03", "CAM_05", "OVERHEAD_VENT"])
+	e003.route_rooms = PackedStringArray(["CAM_07", "CAM_09", "CAM_10", "VENT_02", "VENT_01", "OVERHEAD_VENT"])
 	e003.base_ai_by_night = [0, 4, 8, 12, 15]
-	e003.move_interval = 4.4
+	e003.move_interval = 3.9
 	e003.door_patience = maxf(3.4, 4.6 + p_delta)
 	e003.eye_color = Color(0.45, 0.82, 1.0)
 	e003.ambushes_from_above = true
@@ -379,7 +407,9 @@ func _sync_entity_behavior_states() -> void:
 			# ENTITY-003: THE MUTANT
 			if agent.current_room == "OVERHEAD_VENT":
 				actor.set_behavior_state("peep")
-			elif agent.current_room == "CAM_05":
+			elif agent.current_room in ["VENT_01", "VENT_02"]:
+				actor.set_behavior_state("ceiling")
+			elif agent.current_room in ["CAM_05", "CAM_10"]:
 				actor.set_behavior_state("ambush")
 			elif agent.state == SpecimenAgent.State.CHASE:
 				actor.set_behavior_state("ceiling")
@@ -424,6 +454,7 @@ func _on_power_changed(percent: float, usage_bars: int) -> void:
 func _on_power_depleted() -> void:
 	is_blackout = true
 	is_monitor_open = false
+	_vent_gate_closed = false
 	_monitor_toggle_btn.visible = false
 	_quick_controls_bar.visible = false
 	_power_label.text = "POWER: 0% [OFFLINE]"
@@ -628,6 +659,16 @@ func _build_hud_and_overlays() -> void:
 	_usage_label.position = Vector2(28, 686)
 	_usage_label.add_theme_font_size_override("font_size", 13)
 	ui_layer.add_child(_usage_label)
+
+	_btn_fullscreen = Button.new()
+	_btn_fullscreen.theme = custom_theme
+	_btn_fullscreen.position = Vector2(890, 18)
+	_btn_fullscreen.size = Vector2(156, 36)
+	_btn_fullscreen.text = "EXIT FULL [F11]" if UITheme.is_fullscreen() else "FULLSCREEN [F11]"
+	_btn_fullscreen.add_theme_font_size_override("font_size", 12)
+	UITheme.style_accent_button(_btn_fullscreen, UITheme.COL_BORDER, Color(0.04, 0.08, 0.10, 0.90))
+	_btn_fullscreen.pressed.connect(_on_toggle_fullscreen)
+	ui_layer.add_child(_btn_fullscreen)
 
 	_monitor_toggle_btn = Button.new()
 	_monitor_toggle_btn.theme = custom_theme

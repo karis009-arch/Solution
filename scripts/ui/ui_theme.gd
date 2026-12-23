@@ -71,3 +71,14 @@ static func style_accent_button(btn: Button, accent: Color, fill: Color = Color(
 	btn.add_theme_stylebox_override("hover", make_button_box(fill.lightened(0.12), accent.lightened(0.2), 7))
 	btn.add_theme_stylebox_override("pressed", make_button_box(accent * 0.35, Color.WHITE, 7))
 	btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+
+
+static func is_fullscreen() -> bool:
+	var mode := DisplayServer.window_get_mode()
+	return mode == DisplayServer.WINDOW_MODE_FULLSCREEN or mode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
+
+
+static func toggle_fullscreen() -> bool:
+	var next_full := not is_fullscreen()
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if next_full else DisplayServer.WINDOW_MODE_WINDOWED)
+	return next_full

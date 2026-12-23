@@ -26,6 +26,7 @@ var _entity_stats_canvas: Control
 
 var _sliders: Array[HSlider] = []
 var _continue_btn: Button
+var _fullscreen_btn: Button
 
 const ENTITY_INFO := [
 	{
@@ -76,6 +77,17 @@ func _process(delta: float) -> void:
 	_bg_canvas.queue_redraw()
 	if _entity_stats_canvas and _tab_entities.visible:
 		_entity_stats_canvas.queue_redraw()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F11:
+		_on_toggle_fullscreen()
+
+
+func _on_toggle_fullscreen() -> void:
+	var is_full := UITheme.toggle_fullscreen()
+	if _fullscreen_btn:
+		_fullscreen_btn.text = "EXIT FULL [F11]" if is_full else "FULLSCREEN [F11]"
 
 
 func _build_3d_showcase() -> void:
@@ -166,6 +178,15 @@ func _build_ui() -> void:
 	subtitle.add_theme_font_size_override("font_size", 15)
 	subtitle.add_theme_color_override("font_color", Color(0.68, 0.82, 0.84))
 	add_child(subtitle)
+
+	_fullscreen_btn = Button.new()
+	_fullscreen_btn.position = Vector2(1056, 48)
+	_fullscreen_btn.size = Vector2(172, 42)
+	_fullscreen_btn.text = "EXIT FULL [F11]" if UITheme.is_fullscreen() else "FULLSCREEN [F11]"
+	_fullscreen_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_accent_button(_fullscreen_btn, UITheme.COL_CYAN, Color(0.05, 0.11, 0.13))
+	_fullscreen_btn.pressed.connect(_on_toggle_fullscreen)
+	add_child(_fullscreen_btn)
 
 	# Left Column: Shift Launcher + Night Selector
 	var launch_panel := Panel.new()
@@ -313,8 +334,8 @@ func _build_briefing_tab(parent: Control) -> void:
 		["A / D / MOUSE", "Rotate 3D Office view (move mouse UP to check Ceiling Vent)"],
 		["Q  /  E", "Seal West [Q] & East [E] Blast Doors (or click 3D wall buttons)"],
 		["F  /  G", "Toggle Hallway UV Floodlights (Left [F] / Right [G])"],
-		["V", "Seal Overhead Ceiling Vent against ENTITY-003"],
-		["SPACE", "Raise / Lower Live 3D CCTV Surveillance Tablet"],
+		["V  /  B", "Seal Overhead Vent [V] or Inter-Vent Gate V2-V1 [B]"],
+		["SPACE / F11", "Toggle 3D CCTV Terminal [SPACE] or Fullscreen [F11]"],
 	]
 	for i in keys.size():
 		var y := 64 + i * 48

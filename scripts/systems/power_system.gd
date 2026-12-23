@@ -15,6 +15,7 @@ var is_active: bool = true
 var _left_door: bool = false
 var _right_door: bool = false
 var _vent_sealed: bool = false
+var _vent_gate_closed: bool = false
 var _left_light: bool = false
 var _right_light: bool = false
 var _monitor_open: bool = false
@@ -30,6 +31,10 @@ func _ready() -> void:
 			_right_door = closed
 	)
 	EventBus.vent_toggled.connect(func(closed: bool) -> void: _vent_sealed = closed)
+	EventBus.vent_gate_toggled.connect(func(gate_id: String, closed: bool) -> void:
+		if gate_id == "v2_v1":
+			_vent_gate_closed = closed
+	)
 	EventBus.light_toggled.connect(func(side: String, on: bool) -> void:
 		if side == "left":
 			_left_light = on
@@ -64,6 +69,8 @@ func get_usage_bars() -> int:
 	if _right_door:
 		bars += 1
 	if _vent_sealed:
+		bars += 1
+	if _vent_gate_closed:
 		bars += 1
 	if _left_light or _right_light:
 		bars += 1

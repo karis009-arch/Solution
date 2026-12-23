@@ -22,6 +22,8 @@ var _cam_label: Label
 var _status_label: Label
 var _lure_btn: Button
 var _flash_btn: Button
+var _vent_gate_btn: Button
+var _vent_gate_closed: bool = false
 var _cam_buttons: Dictionary = {}
 
 var _glitch_timer: float = 0.0
@@ -66,9 +68,17 @@ func _ready() -> void:
 	_build_ui()
 	EventBus.specimen_moved.connect(_on_specimen_moved)
 	EventBus.monitor_toggled.connect(_on_monitor_toggled)
+	EventBus.vent_gate_toggled.connect(func(gate_id: String, closed: bool) -> void:
+		if gate_id == "v2_v1":
+			_vent_gate_closed = closed
+			_update_buttons()
+			if _map_canvas:
+				_map_canvas.queue_redraw()
+	)
 	EventBus.power_depleted.connect(func() -> void:
 		if _flip_tween and _flip_tween.is_valid():
 			_flip_tween.kill()
+		_vent_gate_closed = false
 		if _cctv_viewport:
 			_cctv_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		if _facility_3d:
@@ -236,24 +246,31 @@ func _build_ui() -> void:
 	side_panel.add_child(map_title)
 
 	_map_canvas = Control.new()
-	_map_canvas.position = Vector2(18, 42)
-	_map_canvas.size = Vector2(388, 360)
+	_map_canvas.position = Vector2(18, 38)
+	_map_canvas.size = Vector2(388, 356)
 	_map_canvas.draw.connect(_draw_minimap)
 	side_panel.add_child(_map_canvas)
 
 	_lure_btn = Button.new()
-	_lure_btn.position = Vector2(18, 424)
-	_lure_btn.size = Vector2(388, 50)
+	_lure_btn.position = Vector2(18, 404)
+	_lure_btn.size = Vector2(388, 44)
 	UITheme.style_accent_button(_lure_btn, UITheme.COL_AMBER, Color(0.14, 0.10, 0.03))
 	_lure_btn.pressed.connect(_on_lure_pressed)
 	side_panel.add_child(_lure_btn)
 
 	_flash_btn = Button.new()
-	_flash_btn.position = Vector2(18, 488)
-	_flash_btn.size = Vector2(388, 50)
+	_flash_btn.position = Vector2(18, 456)
+	_flash_btn.size = Vector2(388, 44)
 	UITheme.style_accent_button(_flash_btn, UITheme.COL_CYAN, Color(0.04, 0.12, 0.14))
 	_flash_btn.pressed.connect(_on_flash_pressed)
 	side_panel.add_child(_flash_btn)
+
+	_vent_gate_btn = Button.new()
+	_vent_gate_btn.position = Vector2(18, 508)
+	_vent_gate_btn.size = Vector2(388, 44)
+	UITheme.style_accent_button(_vent_gate_btn, UITheme.COL_AMBER, Color(0.10, 0.08, 0.03))
+	_vent_gate_btn.pressed.connect(func() -> void: EventBus.vent_gate_toggled.emit("v2_v1", not _vent_gate_closed))
+	side_panel.add_child(_vent_gate_btn)
 
 
 func _populate_minimap_buttons() -> void:
@@ -266,16 +283,17 @@ func _populate_minimap_buttons() -> void:
 			var r := _facility_map.get_room(cam_id)
 			var btn := Button.new()
 			btn.text = r.cam_code
-			btn.size = Vector2(84, 34)
+			btn.size = Vector2(72, 26)
+			btn.add_theme_font_size_override("font_size", 11)
 			btn.position = Vector2(
-				r.map_position.x * _map_canvas.size.x - 42,
-				r.map_position.y * _map_canvas.size.y - 17
+				r.map_position.x * _map_canvas.size.x - 36,
+				r.map_position.y * _map_canvas.size.y - 13
 			)
 			btn.pressed.connect(_select_camera.bind(cam_id))
 			_map_canvas.add_child(btn)
 			_cam_buttons[cam_id] = btn
 
-	_select_camera("CAM_01")
+	_select_camera("CAM_07")
 
 
 func _select_camera(cam_id: String) -> void:
@@ -297,7 +315,8 @@ func _refresh_cam_button_styles() -> void:
 	for cam_id: String in _cam_buttons.keys():
 		var btn: Button = _cam_buttons[cam_id]
 		var is_sel: bool = (cam_id == selected_cam)
-		btn.text = ("%s%s" % ["> " if is_sel else "", cam_id.replace("_", " ")])
+		var label_short := cam_id.replace("CAM_", "C").replace("VENT_0", "V")
+		btn.text = (">%s" % label_short) if is_sel else label_short
 		btn.add_theme_stylebox_override("normal", _sb_cam_sel_n if is_sel else _sb_cam_idle_n)
 		btn.add_theme_stylebox_override("hover", _sb_cam_sel_h if is_sel else _sb_cam_idle_h)
 		btn.add_theme_stylebox_override("pressed", _sb_cam_sel_p if is_sel else _sb_cam_idle_p)
@@ -368,6 +387,14 @@ func _update_buttons() -> void:
 		_flash_btn.text = "TRIGGER CCTV UV FLASH (Reveals & Stuns 002)"
 		_flash_btn.disabled = false
 
+	if _vent_gate_btn:
+		if _vent_gate_closed:
+			_vent_gate_btn.text = "[B] VENT GATE V2-V1: SEALED (BLOCKS VENT)"
+			UITheme.style_accent_button(_vent_gate_btn, UITheme.COL_CRIMSON, Color(0.18, 0.04, 0.05))
+		else:
+			_vent_gate_btn.text = "[B] SEAL VENT GATE BETWEEN V2 & V1"
+			UITheme.style_accent_button(_vent_gate_btn, UITheme.COL_AMBER, Color(0.10, 0.08, 0.03))
+
 
 func _draw_feed_overlay() -> void:
 	var w := _feed_frame.size.x
@@ -407,16 +434,28 @@ func _draw_minimap() -> void:
 	var sz := _map_canvas.size
 	_map_canvas.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.03, 0.045, 0.055))
 
-	for room_id in _facility_map.rooms.keys():
+	for room_id: String in _facility_map.rooms.keys():
 		var r := _facility_map.get_room(room_id)
 		var p1 := Vector2(r.map_position.x * sz.x, r.map_position.y * sz.y)
-		for nb_id in r.adjacent_rooms:
+		for nb_id: String in r.adjacent_rooms:
 			var nb := _facility_map.get_room(nb_id)
 			if nb:
 				var p2 := Vector2(nb.map_position.x * sz.x, nb.map_position.y * sz.y)
-				_map_canvas.draw_line(p1, p2, Color(0.22, 0.52, 0.48, 0.7), 2.0)
+				var is_vent_link: bool = (room_id.begins_with("VENT_") or nb_id.begins_with("VENT_") or room_id == "OVERHEAD_VENT" or nb_id == "OVERHEAD_VENT")
+				var link_col := Color(0.85, 0.55, 0.22, 0.85) if is_vent_link else Color(0.22, 0.52, 0.48, 0.7)
+				_map_canvas.draw_line(p1, p2, link_col, 2.5 if is_vent_link else 2.0)
 
-	var you_rect := Rect2(sz.x * 0.5 - 42, sz.y * 0.88 - 16, 84, 32)
+	# Visual barrier indicator for Inter-Vent Gate between VENT_02 and VENT_01
+	var r_v2 := _facility_map.get_room("VENT_02")
+	var r_v1 := _facility_map.get_room("VENT_01")
+	if r_v2 and r_v1:
+		var mid := Vector2(r_v2.map_position.x * sz.x, (r_v2.map_position.y + r_v1.map_position.y) * 0.5 * sz.y)
+		var gcol := Color(1.0, 0.22, 0.24) if _vent_gate_closed else Color(0.32, 0.88, 0.76)
+		_map_canvas.draw_line(mid + Vector2(-28, 0), mid + Vector2(28, 0), gcol, 4.0 if _vent_gate_closed else 2.0)
+		if _vent_gate_closed:
+			_map_canvas.draw_string(ThemeDB.fallback_font, mid + Vector2(32, 4), "SEALED", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, gcol)
+
+	var you_rect := Rect2(sz.x * 0.5 - 42, sz.y * 0.91 - 14, 84, 28)
 	_map_canvas.draw_rect(you_rect, Color(0.14, 0.35, 0.42))
 	_map_canvas.draw_rect(you_rect, Color(0.45, 0.95, 0.85), false, 2.0)
-	_map_canvas.draw_string(ThemeDB.fallback_font, you_rect.position + Vector2(18, 21), "OFFICE", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
+	_map_canvas.draw_string(ThemeDB.fallback_font, you_rect.position + Vector2(18, 19), "OFFICE", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color.WHITE)
