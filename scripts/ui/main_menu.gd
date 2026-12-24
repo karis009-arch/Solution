@@ -82,8 +82,10 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F11:
-		_on_toggle_fullscreen()
+	if event is InputEventKey and event.pressed and not event.echo:
+		var key := event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
+		if key == KEY_F11:
+			_on_toggle_fullscreen()
 
 
 func _on_toggle_fullscreen() -> void:

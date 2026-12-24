@@ -81,7 +81,13 @@ func _process(delta: float) -> void:
 
 func _handle_look(delta: float) -> void:
 	var sens := SaveManager.look_sensitivity
-	var dir := Input.get_axis("pan_right", "pan_left") # A/Left turns +yaw (left), D/Right turns -yaw (right)
+	# Use physical keys directly so A/D and Arrow keys work reliably on Thai & English layouts!
+	var dir := Input.get_axis("pan_right", "pan_left")
+	if is_zero_approx(dir):
+		if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT):
+			dir += 1.0
+		if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT):
+			dir -= 1.0
 	var vp := get_viewport()
 	var vp_size := vp.get_visible_rect().size
 	var mouse := vp.get_mouse_position()
@@ -100,11 +106,37 @@ func _handle_look(delta: float) -> void:
 	yaw_deg = clampf(yaw_deg + clampf(dir, -1.2, 1.2) * YAW_SPEED * sens * delta, -MAX_YAW_DEG, MAX_YAW_DEG)
 
 
+func _input(event: InputEvent) -> void:
+	if power_out or monitor_open or is_jumpscaring or get_tree().paused:
+		return
+	if event is InputEventKey:
+		var ke := event as InputEventKey
+		if ke.pressed and not ke.echo:
+			var key := ke.physical_keycode if ke.physical_keycode != KEY_NONE else ke.keycode
+			if key == KEY_Q:
+				toggle_door("left")
+				get_viewport().set_input_as_handled()
+			elif key == KEY_E:
+				toggle_door("right")
+				get_viewport().set_input_as_handled()
+			elif key == KEY_1 or key == KEY_F:
+				toggle_light("left")
+				get_viewport().set_input_as_handled()
+			elif key == KEY_2 or key == KEY_G:
+				toggle_light("right")
+				get_viewport().set_input_as_handled()
+			elif key == KEY_V:
+				toggle_vent()
+				get_viewport().set_input_as_handled()
+
+
 func _unhandled_input(event: InputEvent) -> void:
-	if power_out or monitor_open or is_jumpscaring:
+	if power_out or monitor_open or is_jumpscaring or get_tree().paused:
 		return
 
-	if event is InputEventScreenTouch:
+	if event is InputEventMouseMotion:
+		_using_touch = false
+	elif event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
 		_using_touch = true
 		if st.pressed and _touch_idx == -1:
@@ -126,18 +158,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_target_pitch_touch = clampf(_target_pitch_touch + sd.relative.y * 0.16 * sens, MAX_PITCH_DOWN, MAX_PITCH_UP)
 		return
 
-	if event.is_action_pressed("toggle_left_door"):
-		toggle_door("left")
-	elif event.is_action_pressed("toggle_right_door"):
-		toggle_door("right")
-	elif event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_1 or event.keycode == KEY_F:
-			toggle_light("left")
-		elif event.keycode == KEY_2 or event.keycode == KEY_G:
-			toggle_light("right")
-		elif event.keycode == KEY_V:
-			toggle_vent()
-	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		_using_touch = false
 		_raycast_button(event.position)
 
 

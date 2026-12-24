@@ -320,6 +320,7 @@ func _populate_minimap_buttons() -> void:
 			var r := _facility_map.get_room(cam_id)
 			var btn := Button.new()
 			btn.text = r.cam_code
+			btn.focus_mode = Control.FOCUS_NONE
 			btn.size = Vector2(72, 26)
 			btn.add_theme_font_size_override("font_size", 11)
 			btn.position = Vector2(

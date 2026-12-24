@@ -67,6 +67,8 @@ static func make_button_box(bg: Color, accent: Color, left_w: int = 4) -> StyleB
 
 
 static func style_accent_button(btn: Button, accent: Color, fill: Color = Color(0.06, 0.10, 0.12, 0.94)) -> void:
+	# Prevent clicked HUD buttons from stealing SPACE / A / D keyboard input!
+	btn.focus_mode = Control.FOCUS_NONE
 	btn.add_theme_stylebox_override("normal", make_button_box(fill, accent, 5))
 	btn.add_theme_stylebox_override("hover", make_button_box(fill.lightened(0.12), accent.lightened(0.2), 7))
 	btn.add_theme_stylebox_override("pressed", make_button_box(accent * 0.35, Color.WHITE, 7))

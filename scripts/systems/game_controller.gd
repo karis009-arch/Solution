@@ -207,26 +207,34 @@ func _process(delta: float) -> void:
 			_complete_night()
 
 
-func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_F11:
-			_on_toggle_fullscreen()
-			return
-		if event.keycode == KEY_ESCAPE:
-			if is_shift_running and _jumpscare_timer <= 0.0:
-				_toggle_pause()
-			return
-		if not get_tree().paused and is_shift_running and not is_blackout:
-			if event.keycode == KEY_B:
-				EventBus.vent_gate_toggled.emit("v2_v1", not _vent_gate_closed)
-				return
-			if event.keycode == KEY_R and _substation_faulted and is_monitor_open and monitor_ui.selected_cam == "CAM_06":
-				EventBus.substation_reset_triggered.emit()
-				return
+func _input(event: InputEvent) -> void:
+	if not (event is InputEventKey):
+		return
+	var ke := event as InputEventKey
+	if not ke.pressed or ke.echo:
+		return
+	# Use physical_keycode so hotkeys work identically on Thai & English keyboard layouts!
+	var key := ke.physical_keycode if ke.physical_keycode != KEY_NONE else ke.keycode
+	if key == KEY_F11:
+		_on_toggle_fullscreen()
+		get_viewport().set_input_as_handled()
+		return
+	if key == KEY_ESCAPE:
+		if is_shift_running and _jumpscare_timer <= 0.0:
+			_toggle_pause()
+			get_viewport().set_input_as_handled()
+		return
 	if get_tree().paused or not is_shift_running or is_blackout:
 		return
-	if event.is_action_pressed("toggle_monitor"):
+	if key == KEY_SPACE:
 		_toggle_monitor()
+		get_viewport().set_input_as_handled()
+	elif key == KEY_B:
+		EventBus.vent_gate_toggled.emit("v2_v1", not _vent_gate_closed)
+		get_viewport().set_input_as_handled()
+	elif key == KEY_R and _substation_faulted and is_monitor_open and monitor_ui.selected_cam == "CAM_06":
+		EventBus.substation_reset_triggered.emit()
+		get_viewport().set_input_as_handled()
 
 
 func _on_toggle_fullscreen() -> void:
