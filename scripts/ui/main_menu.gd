@@ -66,6 +66,10 @@ const ENTITY_INFO := [
 
 func _ready() -> void:
 	theme = UITheme.build_theme()
+	if OS.has_feature("web") and has_node("MenuCRT") and ResourceLoader.exists("res://shaders/cctv_crt_web.gdshader"):
+		var web_mat := ShaderMaterial.new()
+		web_mat.shader = load("res://shaders/cctv_crt_web.gdshader")
+		(get_node("MenuCRT") as ColorRect).material = web_mat
 	_build_3d_showcase()
 	_build_ui()
 	_switch_tab(TabMode.BRIEFING)
@@ -82,10 +86,12 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo:
-		var key := event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
-		if key == KEY_F11:
-			_on_toggle_fullscreen()
+	if event is InputEventKey:
+		var ke := event as InputEventKey
+		if ke.pressed and not ke.echo:
+			var key: Key = ke.physical_keycode if ke.physical_keycode != KEY_NONE else ke.keycode
+			if key == KEY_F11:
+				_on_toggle_fullscreen()
 
 
 func _on_toggle_fullscreen() -> void:
@@ -319,8 +325,8 @@ func _build_ui() -> void:
 
 	# Live 3D Hologram Specimen Bay inside the right half of the Terminal
 	var showcase_rect := TextureRect.new()
-	showcase_rect.position = Vector2(835, 198)
-	showcase_rect.size = Vector2(385, 455)
+	showcase_rect.position = Vector2(900, 206)
+	showcase_rect.size = Vector2(318, 440)
 	showcase_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	showcase_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	showcase_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -366,16 +372,19 @@ func _build_briefing_tab(parent: Control) -> void:
 
 		var d_lbl := Label.new()
 		d_lbl.text = keys[i][1]
-		d_lbl.position = Vector2(182, y + 7)
-		d_lbl.add_theme_font_size_override("font_size", 14)
+		d_lbl.position = Vector2(180, y + 2)
+		d_lbl.size = Vector2(266, 38)
+		d_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		d_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		d_lbl.add_theme_font_size_override("font_size", 12)
 		d_lbl.add_theme_color_override("font_color", Color(0.84, 0.92, 0.92))
 		_tab_briefing.add_child(d_lbl)
 
 	var tip := Label.new()
 	tip.position = Vector2(24, 326)
-	tip.size = Vector2(460, 100)
+	tip.size = Vector2(418, 106)
 	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	tip.add_theme_font_size_override("font_size", 14)
+	tip.add_theme_font_size_override("font_size", 13)
 	tip.add_theme_color_override("font_color", Color(0.70, 0.85, 0.84))
 	tip.text = (
 		"TACTICAL TIP:\n"
@@ -651,7 +660,7 @@ func _draw_background() -> void:
 		_bg_canvas.draw_line(Vector2(0, y), Vector2(1280, y), Color(0.07, 0.14, 0.16, 0.30), 1.0)
 
 	# Sweeping radar / hologram pedestal inside the right side of the terminal
-	var ped_center := Vector2(1028, 612)
+	var ped_center := Vector2(1059, 612)
 	_bg_canvas.draw_circle(ped_center, 145.0, Color(0.06, 0.18, 0.20, 0.25))
 	_bg_canvas.draw_arc(ped_center, 136.0, 0, TAU, 48, Color(0.28, 0.82, 0.76, 0.45), 1.5)
 	_bg_canvas.draw_arc(ped_center, 102.0, _time * 0.6, _time * 0.6 + PI * 1.2, 32, Color(0.38, 0.95, 0.82, 0.65), 2.0)

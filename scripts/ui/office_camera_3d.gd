@@ -23,6 +23,7 @@ var _shake: float = 0.0
 var _time: float = 0.0
 var _base_pos := Vector3(0.0, 1.48, 0.55)
 var _using_touch: bool = false
+var _has_mouse_moved: bool = false
 var _touch_idx: int = -1
 var _touch_drag_dist: float = 0.0
 var _target_pitch_touch: float = -4.0
@@ -92,7 +93,7 @@ func _handle_look(delta: float) -> void:
 	var vp_size := vp.get_visible_rect().size
 	var mouse := vp.get_mouse_position()
 
-	if not _using_touch:
+	if not _using_touch and _has_mouse_moved:
 		if mouse.x < 210.0:
 			dir += (210.0 - mouse.x) / 210.0
 		elif mouse.x > vp_size.x - 210.0:
@@ -100,8 +101,10 @@ func _handle_look(delta: float) -> void:
 		var norm_y: float = mouse.y / maxf(1.0, vp_size.y)
 		var target_pitch := lerpf(MAX_PITCH_UP, MAX_PITCH_DOWN, clampf(norm_y, 0.0, 1.0))
 		pitch_deg = lerpf(pitch_deg, target_pitch, minf(1.0, delta * 7.0))
-	else:
+	elif _using_touch:
 		pitch_deg = lerpf(pitch_deg, _target_pitch_touch, minf(1.0, delta * 10.0))
+	else:
+		pitch_deg = lerpf(pitch_deg, -4.0, minf(1.0, delta * 5.0))
 
 	yaw_deg = clampf(yaw_deg + clampf(dir, -1.2, 1.2) * YAW_SPEED * sens * delta, -MAX_YAW_DEG, MAX_YAW_DEG)
 
@@ -136,6 +139,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event is InputEventMouseMotion:
 		_using_touch = false
+		_has_mouse_moved = true
 	elif event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
 		_using_touch = true

@@ -270,6 +270,7 @@ func _enhance_entity_materials(root_node: Node) -> void:
 	# Boost PBR micro-detail across all 3 entities (uses shared cached textures for zero spawn hitch!)
 	_ensure_detail_textures()
 	var is_web := OS.has_feature("web")
+	var is_fwd := RenderingServer.get_current_rendering_method() == "forward_plus"
 	if root_node is MeshInstance3D:
 		var mi := root_node as MeshInstance3D
 		if mi.mesh:
@@ -280,13 +281,13 @@ func _enhance_entity_materials(root_node: Node) -> void:
 					if std.emission_enabled and std.emission_energy_multiplier > 1.5:
 						continue
 					std.normal_enabled = true
-					std.normal_scale = 2.4 if specimen_id != "entity_002" else 2.0
+					std.normal_scale = (1.35 if not is_fwd else 2.2) if specimen_id != "entity_002" else (1.2 if not is_fwd else 1.9)
 					std.rim_enabled = true
 					std.rim = 0.42 if specimen_id == "entity_002" else 0.55
 					std.rim_tint = 0.35
-					std.metallic_specular = 0.62 if specimen_id != "entity_002" else 0.25
+					std.metallic_specular = 0.52 if specimen_id != "entity_002" else 0.25
 
-					if not is_web:
+					if not is_web and is_fwd:
 						std.detail_enabled = true
 						std.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
 						std.detail_uv_layer = BaseMaterial3D.DETAIL_UV_1
