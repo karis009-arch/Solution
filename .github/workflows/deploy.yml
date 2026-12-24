@@ -77,6 +77,35 @@ jobs:
           mkdir -p builds/web
           "$GODOT" --headless --path . --import --quit || true
           "$GODOT" --headless --path . --export-release "Web" "builds/web/index.html"
+          python3 - <<'PY'
+          import json, os, re
+          sha = os.environ["GITHUB_SHA"][:7]
+          pack_name = f"solution_{sha}.pck"
+          old_pck = "builds/web/index.pck"
+          new_pck = f"builds/web/{pack_name}"
+          os.replace(old_pck, new_pck)
+
+          html_path = "builds/web/index.html"
+          with open(html_path, "r", encoding="utf-8") as f:
+              html = f.read()
+
+          def patch_cfg(m):
+              cfg = json.loads(m.group(1))
+              cfg["mainPack"] = pack_name
+              fs = cfg.get("fileSizes", {})
+              if "index.pck" in fs:
+                  fs[pack_name] = fs.pop("index.pck")
+              cfg["fileSizes"] = fs
+              return f"const GODOT_CONFIG = {json.dumps(cfg)};"
+
+          html, count = re.subn(r"const GODOT_CONFIG = (\{.*?\});", patch_cfg, html, count=1)
+          assert count == 1, "GODOT_CONFIG not found in index.html"
+          meta = '<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">'
+          html = html.replace("<head>", f"<head>\n\t\t{meta}", 1)
+          with open(html_path, "w", encoding="utf-8") as f:
+              f.write(html)
+          print(f"Cache-busted mainPack -> {pack_name}")
+          PY
           rm -f builds/web/*.import
           touch builds/web/.nojekyll
           ls -lh builds/web/
